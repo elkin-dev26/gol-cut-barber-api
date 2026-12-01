@@ -14,14 +14,15 @@ export default function SubscriptionRenewalPanel({
   targetId,
   targetKind,
   developerConfig,
-  onRedeem
+  onRedeem,
+  visible = true
 }) {
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
 
-  if (!targetId) return null;
+  if (!targetId || !visible) return null;
 
   const safeMode = developerConfig?.dev_safe_mode_triggered === true;
   const paymentFields = [

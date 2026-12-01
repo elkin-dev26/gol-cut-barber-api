@@ -1799,6 +1799,7 @@ function VistaCuentaBloqueada({ usuario, suscripcionVencida, devConfig, develope
           targetKind={renewalTarget.targetKind}
           developerConfig={developerConfig}
           onRedeem={onRedeemSubscription}
+          visible={guideRole === 'admin' || guideRole === 'independent'}
         />
       )}
       {guideRole && guideRole !== 'barber' && <RoleGuide role={guideRole} />}
@@ -2565,6 +2566,7 @@ function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onE
             targetKind={renewalTarget.targetKind}
             developerConfig={platformDeveloperConfig}
             onRedeem={onRedeemSubscription}
+            visible={activeRole === 'admin' || activeRole === 'barbero_independiente'}
           />
         )}
       </div>
@@ -2730,6 +2732,7 @@ function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onE
           targetKind={renewalTarget.targetKind}
           developerConfig={platformDeveloperConfig}
           onRedeem={onRedeemSubscription}
+          visible={activeRole === 'admin' || activeRole === 'barbero_independiente'}
         />
       )}
       {independentWarningRemaining !== null && independentWarningRemaining > 0 && (
@@ -3531,6 +3534,7 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, o
   const isDeveloperView = usuario?.role === 'superadmin';
   const isBasicMode = uiMode === 'basic';
   const [outsideHoursEvents, setOutsideHoursEvents] = useState([]);
+  const [outsideHoursExpanded, setOutsideHoursExpanded] = useState(false);
   const [outsideHoursError, setOutsideHoursError] = useState('');
   const [outsideHoursSavingId, setOutsideHoursSavingId] = useState('');
   const [newBarberPlan, setNewBarberPlan] = useState(defaultSubscriptionPlan);
@@ -4138,6 +4142,9 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, o
     barber.active !== false && !barber.accessDisabled && !barber.accessBlocked
   )).length;
   const barberosInactivos = barberosDeEstaSede.filter(barber => inactivoPorDias(barber, currentTime));
+  const outsideHoursActivityEvents = outsideHoursEvents.filter(event => (
+    event.action_type === 'barber_out_of_hours_activity'
+  ));
 
   const handleAddLocalCashEntry = (event) => {
     event.preventDefault();
@@ -4200,19 +4207,34 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, o
           Sin actividad por 30 días o más: {barberosInactivos.map(barber => barber.nombre).join(', ')}.
         </div>
       )}
-      {outsideHoursEvents.length > 0 && (
-        <section aria-label="Alertas de actividad fuera de horario" style={{ backgroundColor: '#0f172a', border: '1px solid #f59e0b', borderRadius: '8px', padding: '12px' }}>
-          <h3 style={{ margin: '0 0 8px', color: '#fbbf24', fontSize: '13px' }}>Avisos de uso fuera del horario habitual</h3>
-          {outsideHoursEvents.filter(event => event.action_type === 'barber_out_of_hours_activity').slice(0, 5).map(event => {
-            const details = typeof event.details_before_after === 'string'
-              ? (() => { try { return JSON.parse(event.details_before_after); } catch { return {}; } })()
-              : (event.details_before_after || {});
-            return (
-              <p key={event.id} style={{ margin: '4px 0', color: '#fde68a', fontSize: '11px' }}>
-                {details.target_name || event.actor_name || 'Un barbero'} registró actividad {event.created_at ? `el ${new Intl.DateTimeFormat('es-CO', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(event.created_at))}` : 'fuera del horario habitual'}.
-              </p>
-            );
-          })}
+      {outsideHoursActivityEvents.length > 0 && (
+        <section aria-label="Alertas de actividad fuera de horario" style={{ backgroundColor: '#0f172a', border: '1px solid #334155', borderRadius: '8px', padding: '7px 10px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+            <h3 style={{ margin: 0, color: '#cbd5e1', fontSize: '11px', fontWeight: '600' }}>
+              Actividad fuera de horario ({outsideHoursActivityEvents.length})
+            </h3>
+            <button
+              type="button"
+              aria-expanded={outsideHoursExpanded}
+              aria-controls="outside-hours-event-list"
+              onClick={() => setOutsideHoursExpanded(expanded => !expanded)}
+              style={{ background: 'transparent', border: 0, color: '#fbbf24', padding: '3px 5px', cursor: 'pointer', fontSize: '10px' }}
+            >
+              {outsideHoursExpanded ? 'Ocultar' : 'Ver'}
+            </button>
+          </div>
+          <div id="outside-hours-event-list" hidden={!outsideHoursExpanded} style={{ marginTop: '5px' }}>
+            {outsideHoursExpanded && outsideHoursActivityEvents.map(event => {
+              const details = typeof event.details_before_after === 'string'
+                ? (() => { try { return JSON.parse(event.details_before_after); } catch { return {}; } })()
+                : (event.details_before_after || {});
+              return (
+                <p key={event.id} style={{ margin: '4px 0', color: '#94a3b8', fontSize: '10px' }}>
+                  {details.target_name || event.actor_name || 'Un barbero'} registró actividad {event.created_at ? `el ${new Intl.DateTimeFormat('es-CO', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(event.created_at))}` : 'fuera del horario habitual'}.
+                </p>
+              );
+            })}
+          </div>
         </section>
       )}
       {outsideHoursError && <p role="alert" style={{ margin: 0, backgroundColor: '#7f1d1d', color: '#fecaca', borderRadius: '6px', padding: '8px', fontSize: '11px' }}>{outsideHoursError}</p>}

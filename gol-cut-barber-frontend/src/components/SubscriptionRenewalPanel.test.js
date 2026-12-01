@@ -57,3 +57,17 @@ test('blocks redemption and shows an institutional notice in developer safe mode
   expect(screen.getByRole('button', { name: 'Canjear PIN' })).toBeDisabled();
   expect(onRedeem).not.toHaveBeenCalled();
 });
+
+test('does not render when the current role is not permitted to renew', () => {
+  render(
+    <SubscriptionRenewalPanel
+      targetId="barber-1"
+      targetKind="booking_entity"
+      developerConfig={{}}
+      onRedeem={jest.fn()}
+      visible={false}
+    />
+  );
+
+  expect(screen.queryByRole('region', { name: 'Renovar o activar suscripción' })).not.toBeInTheDocument();
+});
