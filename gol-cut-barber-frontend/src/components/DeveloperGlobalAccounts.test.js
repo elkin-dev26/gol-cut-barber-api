@@ -116,6 +116,24 @@ test('an annulled barber without an Auth user can still be definitively deleted'
   promptSpy.mockRestore();
 });
 
+test('definitive deletion reactivates its button when the request fails', async () => {
+  const onHardDelete = jest.fn().mockRejectedValue(new Error('No se pudo eliminar.'));
+  const confirmSpy = jest.spyOn(window, 'confirm').mockReturnValue(true);
+  const promptSpy = jest.spyOn(window, 'prompt').mockReturnValue('ELIMINAR');
+  const alertSpy = jest.spyOn(window, 'alert').mockImplementation(() => {});
+  renderTable({ onHardDelete });
+
+  const deleteButton = screen.getAllByRole('button', { name: 'Eliminar definitivamente' })[0];
+  fireEvent.click(deleteButton);
+  expect(deleteButton).toBeDisabled();
+
+  await waitFor(() => expect(deleteButton).not.toBeDisabled());
+  expect(alertSpy).toHaveBeenCalledWith('No se pudo eliminar.');
+  confirmSpy.mockRestore();
+  promptSpy.mockRestore();
+  alertSpy.mockRestore();
+});
+
 test('developer renewal sends the selected finite duration for the exact account', async () => {
   const onRenewSubscription = jest.fn().mockResolvedValue(undefined);
   renderTable({ onRenewSubscription });
@@ -131,6 +149,41 @@ test('developer renewal sends the selected finite duration for the exact account
     { subscriptionDays: 60, isIndefinite: false }
   ));
   await waitFor(() => expect(within(barberRow).getByRole('button', { name: 'Aplicar / renovar' })).not.toBeDisabled());
+});
+
+test('SaaS plan renewal applies its duration, barber cap, and price to the selected shop only', async () => {
+  const onRenewSubscription = jest.fn().mockResolvedValue(undefined);
+  renderTable({
+    tenants: [{ ...tenants[0], maxBarbers: 4, priceCop: 50000 }],
+    saasPlans: [{
+      id: 'plan-shop-pro',
+      name: 'Sede Pro',
+      target_role: 'barbershop',
+      duration_days: 90,
+      max_barbers: 8,
+      price_cop: 125000
+    }],
+    onRenewSubscription
+  });
+
+  const shopRow = screen.getByRole('row', { name: /Administrador de barbería/ });
+  fireEvent.change(screen.getByLabelText('Plan SaaS para Sede Central'), {
+    target: { value: 'plan-shop-pro' }
+  });
+  fireEvent.click(within(shopRow).getByRole('button', { name: 'Aplicar / renovar' }));
+
+  await waitFor(() => expect(onRenewSubscription).toHaveBeenCalledWith(
+    expect.objectContaining({ kind: 'tenant', id: 'shop-1' }),
+    {
+      subscriptionDays: 90,
+      isIndefinite: false,
+      saasPlanId: 'plan-shop-pro',
+      saasPlanName: 'Sede Pro',
+      maxBarbers: 8,
+      priceCop: 125000
+    }
+  ));
+  await waitFor(() => expect(within(shopRow).getByRole('button', { name: 'Aplicar / renovar' })).not.toBeDisabled());
 });
 
 test('developer accounts show exact expiration dates and inactivity notices', () => {

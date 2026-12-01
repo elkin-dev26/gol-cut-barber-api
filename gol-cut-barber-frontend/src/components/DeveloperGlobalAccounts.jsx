@@ -88,11 +88,14 @@ export default function DeveloperGlobalAccounts({
   productionShieldEnabled,
   onToggleProductionShield,
   shieldSaving,
-  shieldError
+  shieldError,
+  saasPlans = []
 }) {
   const [filter, setFilter] = useState('');
   const [busyKey, setBusyKey] = useState('');
   const [selectedPlans, setSelectedPlans] = useState({});
+  const [selectedSaasPlans, setSelectedSaasPlans] = useState({});
+  const [membershipOverrides, setMembershipOverrides] = useState({});
   const [selectedAccount, setSelectedAccount] = useState(null);
 
   const accounts = useMemo(() => {
@@ -222,15 +225,38 @@ export default function DeveloperGlobalAccounts({
   const renewSubscription = async (account) => {
     const plan = selectedPlans[account.key] || defaultSubscriptionPlan();
     const days = Number(plan.days);
+    const selectedSaasPlanId = Object.prototype.hasOwnProperty.call(selectedSaasPlans, account.key)
+      ? selectedSaasPlans[account.key]
+      : account.source.saasPlanId || '';
+    const selectedSaasPlan = saasPlans.find(item => String(item.id) === String(selectedSaasPlanId));
     if (plan.kind !== 'indefinite' && (!Number.isInteger(days) || days < 1 || days > 3650)) {
       window.alert('Ingresa una cantidad válida de días (1–3650).');
       return;
+    }
+    if (account.kind !== 'barber') {
+      const membership = membershipOverrides[account.key] || {};
+      const maxBarbers = Number(membership.maxBarbers ?? account.source.maxBarbers ?? (account.kind === 'tenant' ? 4 : 1));
+      const priceValue = membership.priceCop ?? account.source.priceCop ?? 0;
+      const priceCop = Number(priceValue);
+      if (!Number.isInteger(maxBarbers) || maxBarbers < 1
+        || String(priceValue).trim() === ''
+        || !Number.isFinite(priceCop) || priceCop < 0
+      ) {
+        window.alert('El cupo debe ser un entero positivo y el precio no puede ser negativo.');
+        return;
+      }
     }
     setBusyKey(account.key);
     try {
       await onRenewSubscription(account, {
         subscriptionDays: plan.kind === 'indefinite' ? null : days,
-        isIndefinite: plan.kind === 'indefinite'
+        isIndefinite: plan.kind === 'indefinite',
+        ...(account.kind !== 'barber' ? {
+          saasPlanId: selectedSaasPlanId,
+          saasPlanName: selectedSaasPlan?.name || account.source.membershipPlanName || '',
+          maxBarbers: Number(membershipOverrides[account.key]?.maxBarbers ?? account.source.maxBarbers) || (account.kind === 'tenant' ? 4 : 1),
+          priceCop: Number(membershipOverrides[account.key]?.priceCop ?? account.source.priceCop) || 0
+        } : {})
       });
     } catch (error) {
       window.alert(error.message || 'No se pudo renovar la suscripción.');
@@ -317,6 +343,49 @@ export default function DeveloperGlobalAccounts({
                         value={selectedPlans[account.key] || defaultSubscriptionPlan()}
                         onChange={plan => setSelectedPlans(current => ({ ...current, [account.key]: plan }))}
                       />
+                      {account.kind !== 'barber' && (
+                        <>
+                          <select
+                            aria-label={`Plan SaaS para ${account.name}`}
+                            value={Object.prototype.hasOwnProperty.call(selectedSaasPlans, account.key)
+                              ? selectedSaasPlans[account.key]
+                              : account.source.saasPlanId || ''}
+                            onChange={event => {
+                              const selected = saasPlans.find(item => String(item.id) === event.target.value);
+                              setSelectedSaasPlans(current => ({ ...current, [account.key]: event.target.value }));
+                              if (selected) {
+                                setSelectedPlans(current => ({ ...current, [account.key]: { kind: 'preset', days: Number(selected.duration_days) } }));
+                                setMembershipOverrides(current => ({
+                                  ...current,
+                                  [account.key]: { maxBarbers: Number(selected.max_barbers), priceCop: Number(selected.price_cop) }
+                                }));
+                              }
+                            }}
+                            style={{ width: '100%', marginTop: '5px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '6px', borderRadius: '5px', fontSize: '10px' }}
+                          >
+                            <option value="">Plan personalizado</option>
+                            {saasPlans.filter(item => item.target_role === (account.kind === 'tenant' ? 'barbershop' : 'independent')).map(item => (
+                              <option key={item.id} value={item.id}>{item.name}</option>
+                            ))}
+                          </select>
+                          <input
+                            aria-label={`Cupo de barberos para ${account.name}`}
+                            type="number"
+                            min="1"
+                            value={membershipOverrides[account.key]?.maxBarbers ?? account.source.maxBarbers ?? (account.kind === 'tenant' ? 4 : 1)}
+                            onChange={event => setMembershipOverrides(current => ({ ...current, [account.key]: { ...current[account.key], maxBarbers: event.target.value } }))}
+                            style={{ width: '100%', boxSizing: 'border-box', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '6px', borderRadius: '5px', fontSize: '10px' }}
+                          />
+                          <input
+                            aria-label={`Precio de membresía para ${account.name}`}
+                            type="number"
+                            min="0"
+                            value={membershipOverrides[account.key]?.priceCop ?? account.source.priceCop ?? 0}
+                            onChange={event => setMembershipOverrides(current => ({ ...current, [account.key]: { ...current[account.key], priceCop: event.target.value } }))}
+                            style={{ width: '100%', boxSizing: 'border-box', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '6px', borderRadius: '5px', fontSize: '10px' }}
+                          />
+                        </>
+                      )}
                       <button
                         type="button"
                         onClick={() => renewSubscription(account)}
