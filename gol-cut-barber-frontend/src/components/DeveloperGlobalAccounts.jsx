@@ -82,6 +82,7 @@ export default function DeveloperGlobalAccounts({
   canDelete,
   onRenewSubscription,
   onToggleStatus,
+  onToggleAutoExpirationExempt,
   onHardDelete,
   onViewTenant,
   onViewIndependent,
@@ -222,6 +223,17 @@ export default function DeveloperGlobalAccounts({
     }
   };
 
+  const toggleAutoExpirationExemption = async (account, exempt) => {
+    setBusyKey(account.key);
+    try {
+      await onToggleAutoExpirationExempt(account, exempt);
+    } catch (error) {
+      window.alert(error.message || 'No se pudo actualizar la exención de corte automático.');
+    } finally {
+      setBusyKey('');
+    }
+  };
+
   const renewSubscription = async (account) => {
     const plan = selectedPlans[account.key] || defaultSubscriptionPlan();
     const days = Number(plan.days);
@@ -337,6 +349,18 @@ export default function DeveloperGlobalAccounts({
                 <td style={{ padding: '9px 8px', whiteSpace: 'nowrap' }}>{currencyFormatter.format(account.stats.income)}</td>
                 <td style={{ padding: '9px 8px' }}>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+                    {onToggleAutoExpirationExempt && ['tenant', 'independent'].includes(account.kind) && (
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '5px', color: '#fbbf24', fontSize: '10px', width: '100%' }}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Exento de corte automático para ${account.name}`}
+                          checked={account.source.auto_expiration_exempt === true}
+                          disabled={busyKey === account.key}
+                          onChange={event => toggleAutoExpirationExemption(account, event.target.checked)}
+                        />
+                        Exento de corte automático
+                      </label>
+                    )}
                     <div style={{ minWidth: '170px' }}>
                       <SubscriptionPlanSelector
                         label={`Plan para ${account.name}`}

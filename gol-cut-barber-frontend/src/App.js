@@ -5,9 +5,22 @@ import {
 } from 'lucide-react';
 import { supabase, supabaseConfigured } from './supabaseClient';
 import DeveloperGlobalAccounts from './components/DeveloperGlobalAccounts';
+import SubscriptionRenewalPanel from './components/SubscriptionRenewalPanel';
 import SubscriptionPlanSelector, { defaultSubscriptionPlan } from './components/SubscriptionPlanSelector';
 import RealtimeAppointmentAlerts from './components/RealtimeAppointmentAlerts';
 import RoleGuide from './components/RoleGuide';
+import {
+  assignOrTransferDeveloperOwnership,
+  assertPlatformBillingAllowed,
+  checkDeveloperHeartbeat,
+  createActivationCode,
+  evaluateAutoSubscriptionLock,
+  isDeveloperAccount,
+  loadActivationCodeRevenue,
+  loadDeveloperConfig,
+  redeemActivationCode,
+  updateDeveloperConfigFields
+} from './platformDeveloperLogic';
 
 const localAuthAllowed = !supabaseConfigured && process.env.NODE_ENV !== 'production';
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -225,6 +238,7 @@ const cuentaBloqueada = (cuenta, now = Date.now()) => (
   Boolean(cuenta.bloqueadoDesarrollador)
   || Boolean(cuenta.accessDisabled)
   || cicloDePagoVencido(cuenta, now)
+  || Boolean(cuenta.autoSubscriptionLocked)
 );
 const barberoAccesoAnulado = (barbero) => Boolean(
   barbero?.pausado
@@ -236,7 +250,7 @@ const barberoBloqueado = (barbero, now = Date.now()) => (
   barberoAccesoAnulado(barbero) || cicloDePagoVencido(barbero, now)
 );
 const barberoAccesoBloqueado = (barbero, now = Date.now()) => (
-  barberoBloqueado(barbero, now)
+  barberoBloqueado(barbero, now) || Boolean(barbero?.autoSubscriptionLocked)
 );
 const inactivoPorDias = (account, now = Date.now(), days = 30) => {
   const lastActiveAt = account?.lastActiveAt || account?.last_active_at || account?.createdAt;
@@ -270,6 +284,8 @@ export default function App() {
   const [activeRole, setActiveRole] = useState('cliente');
   const [isLoginOpen, setIsLoginOpen] = useState(false);
   const [usuarioAutenticado, setUsuarioAutenticado] = useState(null);
+  const [platformDeveloperConfig, setPlatformDeveloperConfig] = useState(null);
+  const [developerConfigError, setDeveloperConfigError] = useState('');
   const [appActivityError, setAppActivityError] = useState('');
   const [currentTime, setCurrentTime] = useState(Date.now());
   const [tenantVistaDesarrolladorId, setTenantVistaDesarrolladorId] = useState(null);
@@ -556,6 +572,28 @@ export default function App() {
   }, [citas]);
 
   useEffect(() => {
+    if (!platformDeveloperConfig) return;
+    setTenants(current => current.map(account => {
+      const autoSubscriptionLocked = evaluateAutoSubscriptionLock(account, platformDeveloperConfig, currentTime);
+      return account.autoSubscriptionLocked === autoSubscriptionLocked
+        ? account
+        : { ...account, autoSubscriptionLocked };
+    }));
+    setBarberos(current => current.map(account => {
+      const autoSubscriptionLocked = evaluateAutoSubscriptionLock(account, platformDeveloperConfig, currentTime);
+      return account.autoSubscriptionLocked === autoSubscriptionLocked
+        ? account
+        : { ...account, autoSubscriptionLocked };
+    }));
+    setPerfilesIndependientes(current => current.map(account => {
+      const autoSubscriptionLocked = evaluateAutoSubscriptionLock(account, platformDeveloperConfig, currentTime);
+      return account.autoSubscriptionLocked === autoSubscriptionLocked
+        ? account
+        : { ...account, autoSubscriptionLocked };
+    }));
+  }, [currentTime, platformDeveloperConfig]);
+
+  useEffect(() => {
     const timer = window.setInterval(() => setCurrentTime(Date.now()), 30000);
     return () => window.clearInterval(timer);
   }, []);
@@ -666,6 +704,15 @@ export default function App() {
       ? perfilesIndependientes.find(pi => pi.id === usuarioAutenticado.perfilIndepObj.id)
       : usuarioAutenticado?.barberoObj
         ? tenants.find(t => t.id === usuarioAutenticado.barberoObj.sedeId)
+        : null;
+  const renewalTarget = usuarioAutenticado?.perfilIndepObj
+    ? { targetId: usuarioAutenticado.perfilIndepObj.id, targetKind: 'booking_entity' }
+    : usuarioAutenticado?.barberoObj
+      ? cuentaBloqueada(sedeBarberoAutenticado, currentTime)
+        ? { targetId: sedeBarberoAutenticado?.id, targetKind: 'tenant' }
+        : { targetId: usuarioAutenticado.barberoObj.id, targetKind: 'booking_entity' }
+      : usuarioAutenticado?.tenantObj
+        ? { targetId: usuarioAutenticado.tenantObj.id, targetKind: 'tenant' }
         : null;
   const cuentaSesionBloqueada = Boolean(usuarioAutenticado && usuarioAutenticado.role !== 'superadmin' && (
     usuarioAutenticado.cuentaSuspendida
@@ -799,6 +846,48 @@ export default function App() {
     };
   }, []);
 
+  const redeemAccountSubscription = useCallback(async (code, target) => {
+    if (!supabaseConfigured || !supabase) throw new Error('El canje de PIN requiere una conexión configurada con Supabase.');
+    if (!platformDeveloperConfig) throw new Error('No se pudo verificar el modo seguro; el canje quedó bloqueado.');
+    const result = await redeemActivationCode(supabase, {
+      code,
+      targetId: target.targetId,
+      targetKind: target.targetKind,
+      actor: {
+        id: usuarioAutenticado?.id,
+        display_name: usuarioAutenticado?.nombre,
+        username: usuarioAutenticado?.username,
+        role: usuarioAutenticado?.perfilRole || usuarioAutenticado?.role
+      },
+      developerConfig: platformDeveloperConfig
+    });
+    const accountPatch = {
+      subscription_expires_at: result.subscriptionExpiresAt,
+      autoSubscriptionLocked: evaluateAutoSubscriptionLock(
+        result.account,
+        platformDeveloperConfig,
+        Date.now()
+      )
+    };
+    const updateAccount = (account) => account?.id === target.targetId
+      ? { ...account, ...accountPatch }
+      : account;
+
+    if (target.targetKind === 'tenant') {
+      setTenants(current => current.map(updateAccount));
+    } else {
+      setBarberos(current => current.map(updateAccount));
+      setPerfilesIndependientes(current => current.map(updateAccount));
+    }
+    setUsuarioAutenticado(current => current && ({
+      ...current,
+      tenantObj: target.targetKind === 'tenant' ? updateAccount(current.tenantObj) : current.tenantObj,
+      barberoObj: target.targetKind === 'booking_entity' ? updateAccount(current.barberoObj) : current.barberoObj,
+      perfilIndepObj: target.targetKind === 'booking_entity' ? updateAccount(current.perfilIndepObj) : current.perfilIndepObj
+    }));
+    return result;
+  }, [platformDeveloperConfig, usuarioAutenticado]);
+
   const crearCitaDesdePanel = useCallback(async (appointment, entityId) => {
     if (supabaseConfigured) {
       if (!entityId) throw new Error('No se pudo identificar al barbero para guardar el registro.');
@@ -890,12 +979,30 @@ export default function App() {
     if (profileError) throw profileError;
     if (!profile) throw new Error('Tu cuenta no tiene un perfil de acceso configurado. Contacta al desarrollador.');
     if (profile.disabled_at) throw new Error('Esta cuenta fue desactivada por el desarrollador.');
+    let developerConfig = null;
+    let isDeveloper = isDeveloperAccount(profile, session.user.email, null);
+    try {
+      developerConfig = await loadDeveloperConfig(supabase);
+      if (developerConfig) {
+        const heartbeat = await checkDeveloperHeartbeat(
+          supabase,
+          developerConfig,
+          profile,
+          session.user.email
+        );
+        developerConfig = heartbeat.config;
+        isDeveloper = heartbeat.isDeveloper;
+      }
+      setDeveloperConfigError('');
+    } catch (error) {
+      setDeveloperConfigError(`No se pudo verificar el control del desarrollador: ${error.message}`);
+    }
+    setPlatformDeveloperConfig(developerConfig);
     const activityResult = await requestStaffApi('/api/staff/credentials', {
       method: 'PATCH',
       body: JSON.stringify({ action: 'activity' })
     });
 
-    const isDeveloper = profile.role === 'developer';
     const tenantQuery = isDeveloper
       ? supabase.from('tenants').select('*').order('created_at')
       : supabase.from('tenants').select('*').eq('id', profile.tenant_id).maybeSingle();
@@ -934,6 +1041,9 @@ export default function App() {
         estadoLicencia: tenant.license_status === 'active' ? 'Activa' : 'Pausada',
         bloqueadoDesarrollador: tenant.developer_blocked,
         expiresAt: tenant.expires_at,
+        subscription_expires_at: tenant.subscription_expires_at,
+        auto_expiration_exempt: tenant.auto_expiration_exempt,
+        autoSubscriptionLocked: evaluateAutoSubscriptionLock(tenant, developerConfig),
         isIndefinite: Boolean(tenant.is_indefinite),
         diasRestantes: diasSuscripcionRestantes({
           expiresAt: tenant.expires_at,
@@ -992,6 +1102,9 @@ export default function App() {
         authUserId: entity.user_id,
         accessDisabled: Boolean(staff?.disabled_at),
         expiresAt: entity.expires_at,
+        subscription_expires_at: entity.subscription_expires_at,
+        auto_expiration_exempt: entity.auto_expiration_exempt,
+        autoSubscriptionLocked: evaluateAutoSubscriptionLock(entity, developerConfig),
         isIndefinite: Boolean(entity.is_indefinite),
         lastActiveAt: entity.last_active_at
           || (staff?.id === profile.id ? activityResult.lastActiveAt : staff?.last_active_at)
@@ -1005,7 +1118,8 @@ export default function App() {
           || cicloDePagoVencido({
             expiresAt: entity.expires_at,
             isIndefinite: entity.is_indefinite
-          }),
+          })
+          || evaluateAutoSubscriptionLock(entity, developerConfig),
         billingCycleDays: Number(entity.billing_cycle_days) || 30,
         billingCycleStartedAt: entity.billing_cycle_started_at,
         claveAcceso: '',
@@ -1051,12 +1165,14 @@ export default function App() {
       motivoCancelacion: appointment.cancellation_reason || null
     })));
 
-    if (profile.role === 'developer') {
+    if (isDeveloper) {
       exitoLogin({
         id: profile.id,
         username: profile.username || session.user.email,
         nombre: profile.display_name,
-        role: 'superadmin'
+        role: 'superadmin',
+        email: session.user.email || '',
+        isCoDeveloper: profile.is_co_developer === true
       });
       return;
     }
@@ -1316,9 +1432,14 @@ export default function App() {
         </div>
       </header>
 
-      {(platformSettingsError || tenantSettingsError || (!supabaseConfigured && process.env.NODE_ENV === 'production' && 'Configura Supabase antes de habilitar los inicios de sesión en producción.')) && (
+      {(platformSettingsError || developerConfigError || tenantSettingsError || (!supabaseConfigured && process.env.NODE_ENV === 'production' && 'Configura Supabase antes de habilitar los inicios de sesión en producción.')) && (
         <div role="alert" style={{ backgroundColor: '#7f1d1d', color: '#fecaca', padding: '8px 16px', fontSize: '12px', textAlign: 'center' }}>
-          {platformSettingsError || tenantSettingsError || 'Configura Supabase antes de habilitar los inicios de sesión en producción.'}
+          {platformSettingsError || developerConfigError || tenantSettingsError || 'Configura Supabase antes de habilitar los inicios de sesión en producción.'}
+        </div>
+      )}
+      {platformDeveloperConfig?.dev_safe_mode_triggered === true && (
+        <div role="alert" style={{ backgroundColor: '#78350f', color: '#fde68a', padding: '8px 16px', fontSize: '12px', textAlign: 'center' }}>
+          Modo seguro del desarrollador activo: se suspenden nuevos canjes y cobros de plataforma. Los datos existentes se conservan.
         </div>
       )}
 
@@ -1336,7 +1457,15 @@ export default function App() {
 
       <main style={{ maxWidth: '1280px', width: '100%', margin: '0 auto', padding: '16px', flex: 1, boxSizing: 'border-box' }}>
         {cuentaSesionBloqueada ? (
-          <VistaCuentaBloqueada usuario={usuarioAutenticado} suscripcionVencida={suscripcionSesionVencida} devConfig={devConfig} onCerrarSesion={handleCerrarSesion} />
+          <VistaCuentaBloqueada
+            usuario={usuarioAutenticado}
+            suscripcionVencida={suscripcionSesionVencida}
+            devConfig={devConfig}
+            developerConfig={platformDeveloperConfig}
+            renewalTarget={renewalTarget}
+            onRedeemSubscription={redeemAccountSubscription}
+            onCerrarSesion={handleCerrarSesion}
+          />
         ) : independentWarningExpired ? (
           <section role="alert" style={{ maxWidth: '560px', margin: '40px auto', padding: '24px', textAlign: 'center', backgroundColor: '#0f172a', border: '1px solid #ef4444', borderRadius: '14px' }}>
             <AlertTriangle style={{ width: '42px', height: '42px', color: '#f87171', margin: '0 auto 12px' }} />
@@ -1375,6 +1504,9 @@ export default function App() {
             servicios={servicios} 
             onCerrarSesion={handleCerrarSesion} 
             devConfig={devConfig}
+            platformDeveloperConfig={platformDeveloperConfig}
+            onRedeemSubscription={redeemAccountSubscription}
+            renewalTarget={renewalTarget}
             licenciaVencida={cuentaBloqueada(sedeBarberoAutenticado)}
             uiMode={sedeBarberoAutenticado?.uiMode || 'full'}
             outOfHoursPaused={Boolean(usuarioAutenticado?.barberoObj?.outOfHoursPaused)}
@@ -1401,6 +1533,8 @@ export default function App() {
             onEliminarCita={eliminarCitaPersistida}
             onCerrarSesion={handleCerrarSesion}
             devConfig={devConfig}
+            platformDeveloperConfig={platformDeveloperConfig}
+            onRedeemSubscription={redeemAccountSubscription}
             activeRole={activeRole}
             isDeveloperView={isDeveloperView}
             uiMode={perfilIndependienteActual?.uiMode || 'full'}
@@ -1425,6 +1559,8 @@ export default function App() {
             servicios={servicios}
             setServicios={setServicios}
             devConfig={devConfig}
+            platformDeveloperConfig={platformDeveloperConfig}
+            onRedeemSubscription={redeemAccountSubscription}
             licenciaVencida={usuarioAutenticado?.role === 'superadmin' ? false : cuentaBloqueada(tenantActualParaAdmin)}
             showPlanInfo={Boolean(tenantActualParaAdmin?.showPlanInfo)}
             uiMode={tenantActualParaAdmin?.uiMode || 'full'}
@@ -1464,6 +1600,9 @@ export default function App() {
 
         {activeRole === 'superadmin' && (
           <VistaSuperAdmin 
+            usuarioAutenticado={usuarioAutenticado}
+            platformDeveloperConfig={platformDeveloperConfig}
+            setPlatformDeveloperConfig={setPlatformDeveloperConfig}
             currentTime={currentTime}
             citas={citas}
             setCitas={setCitas}
@@ -1635,7 +1774,7 @@ function LogoUploader({ nombre, logo, onChange }) {
   );
 }
 
-function VistaCuentaBloqueada({ usuario, suscripcionVencida, devConfig, onCerrarSesion }) {
+function VistaCuentaBloqueada({ usuario, suscripcionVencida, devConfig, developerConfig, renewalTarget, onRedeemSubscription, onCerrarSesion }) {
   const numeroSoporte = devConfig?.whatsappSoporte || '573001234567';
   const mensaje = `Hola, necesito ayuda para activar la cuenta de ${usuario?.cuentaNombre || 'mi barbería'}.`;
   const urlWhatsapp = `https://wa.me/${numeroSoporte}?text=${encodeURIComponent(mensaje)}`;
@@ -1654,6 +1793,14 @@ function VistaCuentaBloqueada({ usuario, suscripcionVencida, devConfig, onCerrar
           ? `La suscripción de ${usuario?.cuentaNombre || 'esta cuenta'} venció. El desarrollador debe asignar o renovar el plan.`
           : `${usuario?.cuentaNombre || 'Esta cuenta'} no puede usar las funciones de la plataforma. Contacta al desarrollador para solicitar la activación.`}
       </p>
+      {renewalTarget && (
+        <SubscriptionRenewalPanel
+          targetId={renewalTarget.targetId}
+          targetKind={renewalTarget.targetKind}
+          developerConfig={developerConfig}
+          onRedeem={onRedeemSubscription}
+        />
+      )}
       {guideRole && guideRole !== 'barber' && <RoleGuide role={guideRole} />}
       <div style={{ display: 'flex', justifyContent: 'center', gap: '8px', flexWrap: 'wrap' }}>
         <a href={urlWhatsapp} target="_blank" rel="noopener noreferrer" style={{ backgroundColor: '#059669', color: '#fff', textDecoration: 'none', padding: '10px 16px', borderRadius: '8px', fontSize: '12px', fontWeight: 'bold', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
@@ -2274,7 +2421,7 @@ function VistaCliente({ barberos, tenants, perfilesIndependientes, servicios, ci
   );
 }
 
-function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onEliminarCita, servicios, onCerrarSesion, devConfig, licenciaVencida, outOfHoursPaused = false, independentWarningUntil, currentTime = Date.now(), onSaveProfileFields, incentivos, activeRole, tenantPrincipal, tenants, isDeveloperView, uiMode = 'full', onAppointmentReceived }) {
+function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onEliminarCita, servicios, onCerrarSesion, devConfig, platformDeveloperConfig, onRedeemSubscription, renewalTarget, licenciaVencida, outOfHoursPaused = false, independentWarningUntil, currentTime = Date.now(), onSaveProfileFields, incentivos, activeRole, tenantPrincipal, tenants, isDeveloperView, uiMode = 'full', onAppointmentReceived }) {
   const [servicioRapido, setServicioRapido] = useState(servicios[0]?.nombre || '');
   const [precioRapido, setPrecioRapido] = useState(servicios[0]?.precio || 25000);
   const [metodoPagoSeleccionado, setMetodoPagoSeleccionado] = useState('efectivo');
@@ -2411,6 +2558,14 @@ function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onE
           <a href={urlWhatsapp} target="_blank" rel="noopener noreferrer" style={{ backgroundColor: '#059669', color: '#fff', textDecoration: 'none', padding: '10px 16px', borderRadius: '8px', fontSize: '12px', fontWeight: 'bold', display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
             <MessageCircle style={{ width: '16px', height: '16px' }} /> Contactar al Desarrollador
           </a>
+        )}
+        {renewalTarget && (
+          <SubscriptionRenewalPanel
+            targetId={renewalTarget.targetId}
+            targetKind={renewalTarget.targetKind}
+            developerConfig={platformDeveloperConfig}
+            onRedeem={onRedeemSubscription}
+          />
         )}
       </div>
     );
@@ -2569,6 +2724,14 @@ function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onE
         </div>
       </div>
 
+      {!isDeveloperView && renewalTarget && (
+        <SubscriptionRenewalPanel
+          targetId={renewalTarget.targetId}
+          targetKind={renewalTarget.targetKind}
+          developerConfig={platformDeveloperConfig}
+          onRedeem={onRedeemSubscription}
+        />
+      )}
       {independentWarningRemaining !== null && independentWarningRemaining > 0 && (
         <section role="status" style={{ backgroundColor: '#451a03', border: '1px solid #f59e0b', borderRadius: '9px', padding: '10px 12px', color: '#fde68a', fontSize: '11px' }}>
           Aviso de transición independiente: quedan <strong>{formatRemainingTime(independentWarningRemaining)}</strong> para regularizarlo.
@@ -2782,7 +2945,7 @@ function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onE
   );
 }
 
-function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependientes, perfilesIndependientes, citas, onCrearCita, onActualizarCita, onEliminarCita, onCerrarSesion, devConfig, activeRole, isDeveloperView, uiMode = 'full', showPlanInfo = false, onSaveProfileFields, onAppointmentReceived }) {
+function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependientes, perfilesIndependientes, citas, onCrearCita, onActualizarCita, onEliminarCita, onCerrarSesion, devConfig, platformDeveloperConfig, onRedeemSubscription, activeRole, isDeveloperView, uiMode = 'full', showPlanInfo = false, onSaveProfileFields, onAppointmentReceived }) {
   const [servicioNombre, setServicioNombre] = useState('');
   const [servicioPrecio, setServicioPrecio] = useState('');
   const [servicioDuracion, setServicioDuracion] = useState('30 min');
@@ -3091,6 +3254,14 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
           supportUrl={activeRole !== 'evaluador' && activeRole !== 'sucursal_demo' ? urlWhatsappIndep : ''}
         />
       )}
+      {!isDeveloperView && (
+        <SubscriptionRenewalPanel
+          targetId={perfilIndependiente.id}
+          targetKind="booking_entity"
+          developerConfig={platformDeveloperConfig}
+          onRedeem={onRedeemSubscription}
+        />
+      )}
       {uiMode !== 'basic' && supabaseConfigured && !isDeveloperView && (
         <RealtimeAppointmentAlerts
           entityId={perfilIndependiente.id}
@@ -3355,7 +3526,7 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
   );
 }
 
-function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, onEliminarCita, currentTime, barberos, setBarberos, productos, setProductos, servicios, setServicios, devConfig, licenciaVencida, incentivos, setIncentivos, credencialesAdmin, setCredencialesAdmin, tenantPrincipal, setTenants, tenants, agendaPausadaSede, bookingBlackouts, setBookingBlackouts, chairFeeConfig, setChairFeeConfig, logo, onLogoChange, showPlanInfo = false, uiMode = 'full', membershipPlanName = '', membershipPriceCop = 0, membershipMaxBarbers = 4, membershipExpiresAt }) {
+function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, onEliminarCita, currentTime, barberos, setBarberos, productos, setProductos, servicios, setServicios, devConfig, platformDeveloperConfig, onRedeemSubscription, licenciaVencida, incentivos, setIncentivos, credencialesAdmin, setCredencialesAdmin, tenantPrincipal, setTenants, tenants, agendaPausadaSede, bookingBlackouts, setBookingBlackouts, chairFeeConfig, setChairFeeConfig, logo, onLogoChange, showPlanInfo = false, uiMode = 'full', membershipPlanName = '', membershipPriceCop = 0, membershipMaxBarbers = 4, membershipExpiresAt }) {
   const [tab, setTab] = useState('resumen');
   const isDeveloperView = usuario?.role === 'superadmin';
   const isBasicMode = uiMode === 'basic';
@@ -3554,6 +3725,12 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, o
         <a href={urlWhatsapp} target="_blank" rel="noopener noreferrer" style={{ backgroundColor: '#059669', color: '#fff', textDecoration: 'none', padding: '12px 20px', borderRadius: '8px', fontSize: '13px', fontWeight: 'bold', display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
           <MessageCircle style={{ width: '18px', height: '18px' }} /> Renovar por WhatsApp
         </a>
+        <SubscriptionRenewalPanel
+          targetId={tenantActivo?.id}
+          targetKind="tenant"
+          developerConfig={platformDeveloperConfig}
+          onRedeem={onRedeemSubscription}
+        />
       </div>
     );
   }
@@ -4000,6 +4177,14 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, o
         </div>
       </div>
 
+      {!isDeveloperView && (
+        <SubscriptionRenewalPanel
+          targetId={tenantActivo?.id}
+          targetKind="tenant"
+          developerConfig={platformDeveloperConfig}
+          onRedeem={onRedeemSubscription}
+        />
+      )}
       {showPlanInfo && (
         <MembershipInfoCard
           planName={membershipPlanName}
@@ -4507,7 +4692,7 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, o
   );
 }
 
-function VistaSuperAdmin({ currentTime, citas, setCitas, devConfig, setDevConfig, guardarConfiguracionPlataforma, barberos, setBarberos, tenants, setTenants, perfilesIndependientes, setPerfilesIndependientes, onSaveProfileFields, setActiveRole, setTenantVistaDesarrolladorId, setPerfilVistaDesarrolladorId, setPlatformSettingsError, incentivos, setIncentivos, credencialesAdmin, setCredencialesAdmin, superAdminCreds, setSuperAdminCreds }) {
+function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatformDeveloperConfig, currentTime, citas, setCitas, devConfig, setDevConfig, guardarConfiguracionPlataforma, barberos, setBarberos, tenants, setTenants, perfilesIndependientes, setPerfilesIndependientes, onSaveProfileFields, setActiveRole, setTenantVistaDesarrolladorId, setPerfilVistaDesarrolladorId, setPlatformSettingsError, incentivos, setIncentivos, credencialesAdmin, setCredencialesAdmin, superAdminCreds, setSuperAdminCreds }) {
   const [nombrePlataforma, setNombrePlataforma] = useState(devConfig?.nombrePlataforma || 'GOL CUT BARBER');
   const [whatsapp, setWhatsapp] = useState(devConfig?.whatsappSoporte || '573001234567');
   const [nuevaClaveDesarrollador, setNuevaClaveDesarrollador] = useState('');
@@ -4553,6 +4738,31 @@ function VistaSuperAdmin({ currentTime, citas, setCitas, devConfig, setDevConfig
   });
   const platformSettingsRequest = useRef(0);
   const tenantsDeBarberia = tenants.filter(tenant => tenant.entityType !== 'independent');
+
+  useEffect(() => {
+    if (!supabaseConfigured || !supabase) {
+      setActivationRevenueLoading(false);
+      return undefined;
+    }
+    let active = true;
+    setActivationRevenueLoading(true);
+    loadActivationCodeRevenue(supabase)
+      .then(revenue => {
+        if (active) {
+          setActivationRevenue(revenue);
+          setActivationRevenueError('');
+        }
+      })
+      .catch(error => {
+        if (active) setActivationRevenueError(error.message || 'No se pudieron cargar los ingresos de PIN.');
+      })
+      .finally(() => {
+        if (active) setActivationRevenueLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
   
   const [nuevoSuperUser, setNuevoSuperUser] = useState(superAdminCreds.username);
   const [nuevoSuperPass, setNuevoSuperPass] = useState(superAdminCreds.password);
@@ -4612,6 +4822,34 @@ function VistaSuperAdmin({ currentTime, citas, setCitas, devConfig, setDevConfig
   const [newIndependentShowChairRent, setNewIndependentShowChairRent] = useState(false);
   const [selfManagementControlsError, setSelfManagementControlsError] = useState('');
   const [independentWarningControlsError, setIndependentWarningControlsError] = useState('');
+  const [activationCode, setActivationCode] = useState('');
+  const [activationTarget, setActivationTarget] = useState('');
+  const [platformControlsBusy, setPlatformControlsBusy] = useState(false);
+  const [platformControlsError, setPlatformControlsError] = useState('');
+  const [platformControlsMessage, setPlatformControlsMessage] = useState('');
+  const [developerSettingsSaving, setDeveloperSettingsSaving] = useState(false);
+  const [developerSettingsError, setDeveloperSettingsError] = useState('');
+  const [developerSettingsMessage, setDeveloperSettingsMessage] = useState('');
+  const [paymentMethodLabel, setPaymentMethodLabel] = useState(platformDeveloperConfig?.payment_method_label || '');
+  const [paymentAccountNumber, setPaymentAccountNumber] = useState(platformDeveloperConfig?.payment_account_number || '');
+  const [paymentBrebKey, setPaymentBrebKey] = useState(platformDeveloperConfig?.payment_breb_key || '');
+  const [paymentAccountHolder, setPaymentAccountHolder] = useState(platformDeveloperConfig?.payment_account_holder || '');
+  const [paymentLinkUrl, setPaymentLinkUrl] = useState(platformDeveloperConfig?.payment_link_url || '');
+  const [heartbeatEnabled, setHeartbeatEnabled] = useState(platformDeveloperConfig?.dev_heartbeat_enabled === true);
+  const [inactivityDays, setInactivityDays] = useState(String(platformDeveloperConfig?.dev_inactivity_days ?? 30));
+  const [successorName, setSuccessorName] = useState(platformDeveloperConfig?.successor_name || '');
+  const [successorEmail, setSuccessorEmail] = useState(platformDeveloperConfig?.successor_email || '');
+  const [successorProfileId, setSuccessorProfileId] = useState('');
+  const [coDeveloperAction, setCoDeveloperAction] = useState('keep');
+  const [activationDays, setActivationDays] = useState('30');
+  const [activationPlanType, setActivationPlanType] = useState('shop');
+  const [activationPriceCop, setActivationPriceCop] = useState('');
+  const [generatedPin, setGeneratedPin] = useState('');
+  const [activationPinSaving, setActivationPinSaving] = useState(false);
+  const [activationPinError, setActivationPinError] = useState('');
+  const [activationRevenue, setActivationRevenue] = useState({ independent: 0, shop: 0, total: 0 });
+  const [activationRevenueLoading, setActivationRevenueLoading] = useState(false);
+  const [activationRevenueError, setActivationRevenueError] = useState('');
 
   useEffect(() => {
     if (!supabaseConfigured) {
@@ -5419,7 +5657,30 @@ function VistaSuperAdmin({ currentTime, citas, setCitas, devConfig, setDevConfig
     }
   };
 
+  const handleToggleAutoExpirationExempt = async (account, exempt) => {
+    if (!supabaseConfigured || !supabase) throw new Error('Conecta Supabase para guardar la exención.');
+    const table = account.kind === 'tenant' ? 'tenants' : 'booking_entities';
+    const { data, error } = await supabase
+      .from(table)
+      .update({ auto_expiration_exempt: exempt })
+      .eq('id', account.id)
+      .select('id,auto_expiration_exempt')
+      .maybeSingle();
+    if (error) throw error;
+    if (!data) throw new Error('No se encontró la cuenta para actualizar su exención.');
+
+    const updateAccount = item => item.id === account.id
+      ? { ...item, auto_expiration_exempt: data.auto_expiration_exempt }
+      : item;
+    if (account.kind === 'tenant') setTenants(current => current.map(updateAccount));
+    else setPerfilesIndependientes(current => current.map(updateAccount));
+  };
+
   const handleRenewSubscription = async (account, plan) => {
+    if (supabaseConfigured && !platformDeveloperConfig) {
+      throw new Error('No se pudo verificar el modo seguro; la renovación quedó bloqueada.');
+    }
+    assertPlatformBillingAllowed(platformDeveloperConfig);
     const subscriptionPatch = {
       subscriptionDays: plan.subscriptionDays,
       isIndefinite: plan.isIndefinite
@@ -6055,6 +6316,201 @@ function VistaSuperAdmin({ currentTime, citas, setCitas, devConfig, setDevConfig
     setActiveRole('barbero_independiente');
   };
 
+  const redeemCode = async (event) => {
+    event.preventDefault();
+    setPlatformControlsBusy(true);
+    setPlatformControlsError('');
+    setPlatformControlsMessage('');
+    try {
+      if (!supabaseConfigured || !supabase) throw new Error('Conecta Supabase para canjear códigos.');
+      const [targetKind, targetId] = activationTarget.split('|');
+      const result = await redeemActivationCode(supabase, {
+        code: activationCode,
+        targetId,
+        targetKind,
+        actor: {
+          id: usuarioAutenticado?.id,
+          display_name: usuarioAutenticado?.nombre,
+          email: usuarioAutenticado?.email,
+          role: 'developer'
+        },
+        developerConfig: platformDeveloperConfig
+      });
+      const patch = {
+        subscription_expires_at: result.subscriptionExpiresAt,
+        autoSubscriptionLocked: evaluateAutoSubscriptionLock(
+          result.account,
+          platformDeveloperConfig,
+          currentTime
+        )
+      };
+      if (targetKind === 'tenant') {
+        setTenants(current => current.map(account => account.id === targetId ? { ...account, ...patch } : account));
+      } else {
+        setBarberos(current => current.map(account => account.id === targetId ? { ...account, ...patch } : account));
+        setPerfilesIndependientes(current => current.map(account => account.id === targetId ? { ...account, ...patch } : account));
+      }
+      setActivationCode('');
+      setPlatformControlsMessage(`Código canjeado. Nueva fecha de vencimiento: ${new Date(result.subscriptionExpiresAt).toLocaleDateString()}.`);
+      await refreshActivationRevenue();
+    } catch (error) {
+      setPlatformControlsError(error.message || 'No se pudo canjear el código.');
+    } finally {
+      setPlatformControlsBusy(false);
+    }
+  };
+
+  const toggleAutoBilling = async () => {
+    if (!supabaseConfigured || !supabase || !platformDeveloperConfig) {
+      setDeveloperSettingsError('No se pudo cargar platform_developer_config en Supabase.');
+      return;
+    }
+    setDeveloperSettingsSaving(true);
+    setDeveloperSettingsError('');
+    setDeveloperSettingsMessage('');
+    try {
+      const updated = await updateDeveloperConfigFields(supabase, platformDeveloperConfig, {
+        auto_billing_enabled: platformDeveloperConfig.auto_billing_enabled !== true
+      });
+      setPlatformDeveloperConfig(updated);
+      setDeveloperSettingsMessage(`Cobro y corte automático ${updated.auto_billing_enabled ? 'activados' : 'desactivados'}.`);
+    } catch (error) {
+      setDeveloperSettingsError(error.message || 'No se pudo cambiar el cobro automático.');
+    } finally {
+      setDeveloperSettingsSaving(false);
+    }
+  };
+
+  const saveDeveloperSettings = async (event) => {
+    event.preventDefault();
+    setDeveloperSettingsSaving(true);
+    setDeveloperSettingsError('');
+    setDeveloperSettingsMessage('');
+    try {
+      if (!supabaseConfigured || !supabase || !platformDeveloperConfig) {
+        throw new Error('Conecta Supabase y carga la configuración del desarrollador antes de guardar.');
+      }
+      const inactivityDaysValue = Number(inactivityDays);
+      if (!Number.isInteger(inactivityDaysValue) || inactivityDaysValue < 1) {
+        throw new Error('Los días de inactividad deben ser un entero igual o mayor a 1.');
+      }
+      if (paymentLinkUrl.trim()) {
+        const paymentUrl = new URL(paymentLinkUrl.trim());
+        if (!['http:', 'https:'].includes(paymentUrl.protocol)) {
+          throw new Error('El enlace de pago debe usar HTTPS o HTTP.');
+        }
+      }
+
+      let configBeforeSave = platformDeveloperConfig;
+      if (coDeveloperAction !== 'keep') {
+        if (!successorProfileId.trim()) throw new Error('Ingresa el UUID del perfil para modificar is_co_developer.');
+        if (['assign', 'transfer'].includes(coDeveloperAction)) {
+          if (!successorEmail.trim()) throw new Error('Ingresa el correo del co-desarrollador o sucesor.');
+          const ownership = await assignOrTransferDeveloperOwnership(supabase, {
+            targetUserId: successorProfileId.trim(),
+            targetEmail: successorEmail,
+            transfer: coDeveloperAction === 'transfer',
+            actor: {
+              id: usuarioAutenticado?.id,
+              display_name: usuarioAutenticado?.nombre,
+              email: usuarioAutenticado?.email,
+              role: 'developer'
+            },
+            developerConfig: platformDeveloperConfig
+          });
+          if (coDeveloperAction === 'transfer') {
+            configBeforeSave = { ...platformDeveloperConfig, successor_email: ownership.successorEmail };
+          }
+        } else {
+          const { data, error } = await supabase
+            .from('user_profiles')
+            .update({ is_co_developer: false })
+            .eq('id', successorProfileId.trim())
+            .select('id')
+            .maybeSingle();
+          if (error) throw error;
+          if (!data) throw new Error('No se encontró el perfil para retirar el acceso de co-desarrollador.');
+        }
+      }
+
+      const updated = await updateDeveloperConfigFields(supabase, configBeforeSave, {
+        payment_method_label: paymentMethodLabel.trim() || null,
+        payment_account_number: paymentAccountNumber.trim() || null,
+        payment_breb_key: paymentBrebKey.trim() || null,
+        payment_account_holder: paymentAccountHolder.trim() || null,
+        payment_link_url: paymentLinkUrl.trim() || null,
+        dev_heartbeat_enabled: heartbeatEnabled,
+        dev_inactivity_days: inactivityDaysValue,
+        successor_name: successorName.trim() || null,
+        successor_email: successorEmail.trim().toLowerCase() || null
+      });
+      setPlatformDeveloperConfig(updated);
+      setDeveloperSettingsMessage('Configuración de recaudo, prueba de vida y sucesión guardada.');
+    } catch (error) {
+      setDeveloperSettingsError(error.message || 'No se pudo guardar la configuración del desarrollador.');
+    } finally {
+      setDeveloperSettingsSaving(false);
+    }
+  };
+
+  const generateActivationPin = async (event) => {
+    event.preventDefault();
+    setActivationPinSaving(true);
+    setActivationPinError('');
+    setGeneratedPin('');
+    try {
+      if (!supabaseConfigured || !supabase) throw new Error('Conecta Supabase para generar PIN.');
+      if (!platformDeveloperConfig) throw new Error('No se pudo verificar el modo seguro; la generación de PIN quedó bloqueada.');
+      assertPlatformBillingAllowed(platformDeveloperConfig);
+      const code = await createActivationCode(supabase, {
+        days: activationDays,
+        planType: activationPlanType,
+        priceCop: activationPriceCop
+      });
+      setGeneratedPin(code.code);
+      setActivationPriceCop('');
+      const revenue = await loadActivationCodeRevenue(supabase);
+      setActivationRevenue(revenue);
+      setActivationRevenueError('');
+    } catch (error) {
+      setActivationPinError(error.message || 'No se pudo generar el PIN.');
+    } finally {
+      setActivationPinSaving(false);
+    }
+  };
+
+  const refreshActivationRevenue = async () => {
+    if (!supabaseConfigured || !supabase) {
+      setActivationRevenueError('Conecta Supabase para consultar los ingresos de PIN.');
+      return;
+    }
+    setActivationRevenueLoading(true);
+    setActivationRevenueError('');
+    try {
+      setActivationRevenue(await loadActivationCodeRevenue(supabase));
+    } catch (error) {
+      setActivationRevenueError(error.message || 'No se pudieron cargar los ingresos de PIN.');
+    } finally {
+      setActivationRevenueLoading(false);
+    }
+  };
+
+  const copyGeneratedPin = async () => {
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('El navegador no permite copiar el PIN.');
+      await navigator.clipboard.writeText(generatedPin);
+      setActivationPinError('');
+    } catch (error) {
+      setActivationPinError(error.message || 'No se pudo copiar el PIN.');
+    }
+  };
+
+  const activationTargets = [
+    ...tenants.map(account => ({ id: account.id, name: account.nombreBarberia, kind: 'tenant' })),
+    ...barberos.map(account => ({ id: account.id, name: account.nombre, kind: 'booking_entity' })),
+    ...perfilesIndependientes.map(account => ({ id: account.id, name: account.nombreBarberia, kind: 'booking_entity' }))
+  ];
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', width: '100%', boxSizing: 'border-box' }}>
       <div style={{ borderBottom: '1px solid rgba(245, 158, 11, 0.2)', paddingBottom: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -6068,6 +6524,128 @@ function VistaSuperAdmin({ currentTime, citas, setCitas, devConfig, setDevConfig
       </div>
 
       <RoleGuide role="developer" />
+
+      <section style={{ backgroundColor: '#0f172a', border: '1px solid #f59e0b', padding: '16px', borderRadius: '12px' }}>
+        <h3 style={{ margin: '0 0 8px', color: '#fbbf24', fontSize: '14px' }}>Cobro y corte automático por vencimiento</h3>
+        <p style={{ margin: '0 0 10px', color: '#cbd5e1', fontSize: '11px' }}>Control independiente de pausas de agenda, prueba de autogestión y caducidad de contraseñas.</p>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            role="switch"
+            aria-label="Cobro automático por vencimiento"
+            aria-checked={platformDeveloperConfig?.auto_billing_enabled === true}
+            disabled={!supabaseConfigured || !platformDeveloperConfig || developerSettingsSaving}
+            onClick={toggleAutoBilling}
+            style={{ width: '48px', height: '26px', padding: '3px', border: 0, borderRadius: '999px', backgroundColor: platformDeveloperConfig?.auto_billing_enabled === true ? '#b45309' : '#475569', cursor: !supabaseConfigured || !platformDeveloperConfig || developerSettingsSaving ? 'not-allowed' : 'pointer' }}
+          >
+            <span aria-hidden="true" style={{ display: 'block', width: '20px', height: '20px', borderRadius: '50%', backgroundColor: '#fff', transform: platformDeveloperConfig?.auto_billing_enabled === true ? 'translateX(22px)' : 'translateX(0)', transition: 'transform 150ms ease' }} />
+          </button>
+          <strong style={{ color: platformDeveloperConfig?.auto_billing_enabled === true ? '#fbbf24' : '#cbd5e1', fontSize: '12px' }}>
+            {platformDeveloperConfig?.auto_billing_enabled === true ? 'Activado' : 'Desactivado'}
+          </strong>
+          <span style={{ color: '#94a3b8', fontSize: '11px' }}>Las cuentas exentas y la gracia configurada conservan su propio estado.</span>
+        </div>
+      </section>
+
+      <section style={{ backgroundColor: '#0f172a', border: '1px solid #b45309', padding: '16px', borderRadius: '12px' }}>
+        <h3 style={{ margin: '0 0 10px', color: '#fbbf24', fontSize: '14px' }}>Recaudo, prueba de vida y sucesión</h3>
+        <form onSubmit={saveDeveloperSettings} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '8px' }}>
+          <input value={paymentMethodLabel} onChange={event => setPaymentMethodLabel(event.target.value)} aria-label="Medio de pago" placeholder="Medio de pago (ej. Nequi)" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
+          <input value={paymentAccountNumber} onChange={event => setPaymentAccountNumber(event.target.value)} aria-label="Número de cuenta de recaudo" placeholder="Número de cuenta Nequi / Bancolombia" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
+          <input value={paymentBrebKey} onChange={event => setPaymentBrebKey(event.target.value)} aria-label="Llave Bre-B" placeholder="Llave Bre-B" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
+          <input value={paymentAccountHolder} onChange={event => setPaymentAccountHolder(event.target.value)} aria-label="Titular de la cuenta" placeholder="Titular de la cuenta" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
+          <input type="url" value={paymentLinkUrl} onChange={event => setPaymentLinkUrl(event.target.value)} aria-label="Enlace de pago" placeholder="Enlace de pago (opcional)" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
+          <label style={{ display: 'flex', alignItems: 'center', gap: '7px', color: '#fde68a', fontSize: '11px' }}>
+            <input type="checkbox" checked={heartbeatEnabled} onChange={event => setHeartbeatEnabled(event.target.checked)} />
+            Prueba de vida del desarrollador
+          </label>
+          <label style={{ color: '#cbd5e1', fontSize: '11px' }}>Días de inactividad antes del modo seguro
+            <input type="number" min="1" step="1" value={inactivityDays} onChange={event => setInactivityDays(event.target.value)} aria-label="Días de inactividad del desarrollador" style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', padding: '8px', borderRadius: '6px', fontSize: '11px' }} required />
+          </label>
+          <input value={successorName} onChange={event => setSuccessorName(event.target.value)} aria-label="Nombre del sucesor" placeholder="Nombre del co-desarrollador / sucesor" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
+          <input type="email" value={successorEmail} onChange={event => setSuccessorEmail(event.target.value)} aria-label="Correo del sucesor" placeholder="Correo del sucesor (vacío para quitar)" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
+          <input value={successorProfileId} onChange={event => setSuccessorProfileId(event.target.value)} aria-label="UUID del perfil de co-desarrollador" placeholder="UUID del perfil para cambiar is_co_developer" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
+          <select value={coDeveloperAction} onChange={event => setCoDeveloperAction(event.target.value)} aria-label="Acción is_co_developer" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', padding: '8px', borderRadius: '6px', fontSize: '11px' }}>
+            <option value="keep">No cambiar is_co_developer</option>
+            <option value="assign">Asignar co-desarrollador</option>
+            <option value="transfer">Transferir sucesión y retirar co-desarrolladores previos</option>
+            <option value="revoke">Desactivar is_co_developer del perfil</option>
+          </select>
+          <button type="submit" disabled={!supabaseConfigured || !platformDeveloperConfig || developerSettingsSaving} style={{ gridColumn: '1 / -1', backgroundColor: '#b45309', color: '#fff', border: 0, borderRadius: '6px', padding: '9px', fontWeight: 'bold', cursor: developerSettingsSaving ? 'wait' : 'pointer' }}>
+            {developerSettingsSaving ? 'Guardando…' : 'Guardar configuración'}
+          </button>
+        </form>
+        {developerSettingsError && <p role="alert" style={{ color: '#fca5a5', fontSize: '11px' }}>{developerSettingsError}</p>}
+        {developerSettingsMessage && <p role="status" style={{ color: '#86efac', fontSize: '11px' }}>{developerSettingsMessage}</p>}
+      </section>
+
+      <section style={{ backgroundColor: '#0f172a', border: '1px solid #ca8a04', padding: '16px', borderRadius: '12px' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <div>
+            <h3 style={{ margin: '0 0 4px', color: '#fbbf24', fontSize: '14px' }}>Ingresos SaaS del desarrollador</h3>
+            <p style={{ margin: 0, color: '#94a3b8', fontSize: '11px' }}>Suma los PIN usados por tipo de plan y valor COP registrado.</p>
+          </div>
+          <button type="button" onClick={refreshActivationRevenue} disabled={!supabaseConfigured || activationRevenueLoading} style={{ backgroundColor: '#713f12', color: '#fde68a', border: '1px solid #a16207', borderRadius: '5px', padding: '6px 9px', cursor: 'pointer', fontSize: '10px' }}>Actualizar ingresos</button>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(165px, 1fr))', gap: '8px', marginTop: '10px' }}>
+          {[
+            ['Barberos Independientes', activationRevenue.independent],
+            ['Barberías Administradas', activationRevenue.shop],
+            ['Total recaudado', activationRevenue.total]
+          ].map(([label, amount]) => (
+            <div key={label} style={{ backgroundColor: '#020617', border: '1px solid #78350f', borderRadius: '7px', padding: '10px' }}>
+              <span style={{ color: '#fde68a', fontSize: '10px' }}>{label}</span>
+              <strong style={{ display: 'block', marginTop: '4px', color: '#fbbf24', fontSize: '16px' }}>{new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(amount)}</strong>
+            </div>
+          ))}
+        </div>
+        {activationRevenueLoading && <p style={{ color: '#94a3b8', fontSize: '10px' }}>Actualizando movimientos…</p>}
+        {activationRevenueError && <p role="alert" style={{ color: '#fca5a5', fontSize: '11px' }}>{activationRevenueError}</p>}
+        <form onSubmit={generateActivationPin} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', marginTop: '12px' }}>
+          <label style={{ color: '#cbd5e1', fontSize: '10px' }}>Días del PIN
+            <input type="number" list="activation-pin-day-options" min="1" step="1" value={activationDays} onChange={event => setActivationDays(event.target.value)} aria-label="Días del PIN" required style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', padding: '7px', borderRadius: '5px' }} />
+            <datalist id="activation-pin-day-options">{[30, 60, 90, 180, 365].map(days => <option key={days} value={days} />)}</datalist>
+          </label>
+          <label style={{ color: '#cbd5e1', fontSize: '10px' }}>Tipo de plan
+            <select value={activationPlanType} onChange={event => setActivationPlanType(event.target.value)} aria-label="Tipo de plan del PIN" style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', padding: '7px', borderRadius: '5px' }}>
+              <option value="shop">Barbería administrada</option>
+              <option value="independent">Barbero independiente</option>
+            </select>
+          </label>
+          <label style={{ color: '#cbd5e1', fontSize: '10px' }}>Valor en COP
+            <input type="number" min="1" step="1" value={activationPriceCop} onChange={event => setActivationPriceCop(event.target.value)} aria-label="Valor COP del PIN" required style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', padding: '7px', borderRadius: '5px' }} />
+          </label>
+          <button type="submit" disabled={!supabaseConfigured || !platformDeveloperConfig || platformDeveloperConfig.dev_safe_mode_triggered === true || activationPinSaving} style={{ alignSelf: 'end', backgroundColor: '#a16207', color: '#fff', border: 0, borderRadius: '5px', padding: '8px', fontWeight: 'bold', cursor: activationPinSaving ? 'wait' : 'pointer' }}>
+            {activationPinSaving ? 'Generando…' : 'Generar PIN'}
+          </button>
+        </form>
+        {platformDeveloperConfig?.dev_safe_mode_triggered === true && <p role="alert" style={{ color: '#fde68a', fontSize: '11px' }}>Modo seguro activo: la generación y el canje de nuevos PIN están bloqueados.</p>}
+        {activationPinError && <p role="alert" style={{ color: '#fca5a5', fontSize: '11px' }}>{activationPinError}</p>}
+        {generatedPin && (
+          <div role="status" style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '9px', flexWrap: 'wrap' }}>
+            <strong style={{ color: '#86efac', fontSize: '12px' }}>PIN generado:</strong>
+            <code style={{ color: '#fef3c7', backgroundColor: '#020617', padding: '6px 8px', borderRadius: '4px' }}>{generatedPin}</code>
+            <button type="button" onClick={copyGeneratedPin} style={{ backgroundColor: '#334155', color: '#fbbf24', border: 0, borderRadius: '4px', padding: '5px 8px', cursor: 'pointer' }}>Copiar PIN</button>
+          </div>
+        )}
+      </section>
+
+      <section style={{ backgroundColor: '#0f172a', border: '1px solid #a855f7', padding: '16px', borderRadius: '12px' }}>
+        <h3 style={{ margin: '0 0 8px', color: '#d8b4fe', fontSize: '14px' }}>Canje de PIN</h3>
+        <form onSubmit={redeemCode} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '8px' }}>
+          <input value={activationCode} onChange={event => setActivationCode(event.target.value)} aria-label="PIN de activación" placeholder="PIN prepago" required style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
+          <select value={activationTarget} onChange={event => setActivationTarget(event.target.value)} aria-label="Cuenta para activar" required style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }}>
+            <option value="">Selecciona una cuenta</option>
+            {activationTargets.map(target => <option key={`${target.kind}|${target.id}`} value={`${target.kind}|${target.id}`}>{target.name} · {target.kind === 'tenant' ? 'Sede' : 'Perfil'}</option>)}
+          </select>
+          <button type="submit" disabled={!supabaseConfigured || !platformDeveloperConfig || platformControlsBusy || platformDeveloperConfig?.dev_safe_mode_triggered === true} style={{ backgroundColor: '#7e22ce', color: '#fff', border: 0, borderRadius: '6px', padding: '8px', fontWeight: 'bold', cursor: platformControlsBusy ? 'wait' : 'pointer' }}>
+            {platformControlsBusy ? 'Procesando…' : 'Canjear PIN'}
+          </button>
+        </form>
+        {platformDeveloperConfig?.dev_safe_mode_triggered === true && <p role="alert" style={{ color: '#fde68a', fontSize: '11px' }}>Aviso institucional: el modo seguro está activo. Se bloquean canjes hasta que vuelva a entrar el desarrollador.</p>}
+        {platformControlsError && <p role="alert" style={{ color: '#fca5a5', fontSize: '11px' }}>{platformControlsError}</p>}
+        {platformControlsMessage && <p role="status" style={{ color: '#86efac', fontSize: '11px' }}>{platformControlsMessage}</p>}
+      </section>
 
       <section style={{ backgroundColor: '#0f172a', border: '1px solid #0ea5e9', padding: '16px', borderRadius: '12px' }}>
         <h3 style={{ margin: '0 0 8px', color: '#7dd3fc', fontSize: '14px' }}>Avisos de Plataforma</h3>
@@ -6203,6 +6781,7 @@ function VistaSuperAdmin({ currentTime, citas, setCitas, devConfig, setDevConfig
         canDelete={supabaseConfigured}
         onRenewSubscription={handleRenewSubscription}
         onToggleStatus={handleGlobalAccountStatus}
+        onToggleAutoExpirationExempt={handleToggleAutoExpirationExempt}
         onHardDelete={handleHardDeleteAccount}
         onViewTenant={accederTenantTiempoReal}
         onViewIndependent={accederIndependienteTiempoReal}

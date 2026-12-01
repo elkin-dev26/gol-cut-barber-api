@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import DeveloperGlobalAccounts from './DeveloperGlobalAccounts';
 
 const now = new Date(2026, 10, 23, 12).getTime();
@@ -221,4 +221,33 @@ test('developer can toggle the production shield from global accounts', () => {
   expect(shield).not.toBeChecked();
   fireEvent.click(shield);
   expect(onToggleProductionShield).toHaveBeenCalledTimes(1);
+});
+
+test('developer exemption control applies to shops and independent profiles, not managed barbers', async () => {
+  const onToggleAutoExpirationExempt = jest.fn().mockResolvedValue(undefined);
+  renderTable({
+    independentProfiles: [{
+      id: 'indep-1',
+      nombreBarberia: 'Perfil Solista',
+      propietario: 'Barbero Solista',
+      estadoLicencia: 'Activa',
+      sedeId: 'indep-1',
+      auto_expiration_exempt: false
+    }],
+    onToggleAutoExpirationExempt
+  });
+
+  const shopExemption = screen.getByRole('checkbox', { name: 'Exento de corte automático para Sede Central' });
+  const independentExemption = screen.getByRole('checkbox', { name: 'Exento de corte automático para Perfil Solista' });
+  expect(screen.queryByRole('checkbox', { name: 'Exento de corte automático para Barbero Uno' })).not.toBeInTheDocument();
+
+  await act(async () => {
+    fireEvent.click(independentExemption);
+    await Promise.resolve();
+  });
+  await waitFor(() => expect(onToggleAutoExpirationExempt).toHaveBeenCalledWith(
+    expect.objectContaining({ kind: 'independent', id: 'indep-1' }),
+    true
+  ));
+  expect(shopExemption).not.toBeChecked();
 });
