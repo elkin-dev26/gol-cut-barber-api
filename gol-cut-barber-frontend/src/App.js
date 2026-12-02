@@ -2222,7 +2222,8 @@ function VistaCliente({ barberos, tenants, perfilesIndependientes, servicios, ci
             serviceName: nueva.servicio,
             appointmentDate: nueva.fecha,
             appointmentTime: nueva.hora,
-            price: nueva.precio
+            price: nueva.precio,
+            status: 'confirmed'
           })
         });
         const result = await response.json();

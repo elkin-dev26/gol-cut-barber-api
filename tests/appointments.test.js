@@ -147,6 +147,18 @@ test('stores the appointment without requiring WhatsApp or email services', asyn
   assert.ok(requests.every(request => request.url.startsWith(process.env.SUPABASE_URL)));
 });
 
+test('resolves the create route from the request URL when the dynamic query path is absent', async () => {
+  const request = makeRequest(appointmentInput);
+  request.url = '/api/appointments/create';
+  request.query = {};
+  const response = makeResponse();
+
+  await handler(request, response);
+
+  assert.equal(response.statusCode, 201);
+  assert.equal(response.body.appointmentId, appointmentInput.appointmentId);
+});
+
 test('returns a clear conflict when another client has just booked the same slot', async () => {
   slotConflict = true;
   const response = makeResponse();
