@@ -19,7 +19,8 @@ import {
   loadActivationCodeFinancials,
   loadDeveloperConfig,
   redeemActivationCode,
-  updateDeveloperConfigFields
+  updateDeveloperConfigFields,
+  updateManualAccountLock
 } from './platformDeveloperLogic';
 
 const localAuthAllowed = !supabaseConfigured && process.env.NODE_ENV !== 'production';
@@ -728,20 +729,29 @@ export default function App() {
     || perfilesIndependientes.find(pi => pi.id === perfilVistaDesarrolladorId)
     || perfilesIndependientes[0];
   const isDeveloperView = usuarioAutenticado?.role === 'superadmin';
-  const sedeBarberoAutenticado = tenants.find(t => t.id === usuarioAutenticado?.barberoObj?.sedeId) || tenantPrincipal;
+  const barberoSesionActual = usuarioAutenticado?.barberoObj
+    ? barberos.find(barber => barber.id === usuarioAutenticado.barberoObj.id) || usuarioAutenticado.barberoObj
+    : null;
+  const perfilIndependienteSesionActual = usuarioAutenticado?.perfilIndepObj
+    ? perfilesIndependientes.find(profile => profile.id === usuarioAutenticado.perfilIndepObj.id) || usuarioAutenticado.perfilIndepObj
+    : null;
+  const sedeBarberoAutenticado = tenants.find(t => t.id === barberoSesionActual?.sedeId) || tenantPrincipal;
   const cuentaSesion = usuarioAutenticado?.tenantObj
     ? tenants.find(t => t.id === usuarioAutenticado.tenantObj.id)
     : usuarioAutenticado?.perfilIndepObj
-      ? perfilesIndependientes.find(pi => pi.id === usuarioAutenticado.perfilIndepObj.id)
-      : usuarioAutenticado?.barberoObj
-        ? tenants.find(t => t.id === usuarioAutenticado.barberoObj.sedeId)
+      ? perfilIndependienteSesionActual
+      : barberoSesionActual
+        ? tenants.find(t => t.id === barberoSesionActual.sedeId)
         : null;
-  const renewalTarget = usuarioAutenticado?.perfilIndepObj
-    ? { targetId: usuarioAutenticado.perfilIndepObj.id, targetKind: 'booking_entity' }
-    : usuarioAutenticado?.barberoObj
-      ? cuentaBloqueada(sedeBarberoAutenticado, currentTime)
+  const cuentaSesionParaAcceso = barberoSesionActual && cuentaSesion
+    ? { ...cuentaSesion, accessDisabled: false }
+    : cuentaSesion;
+  const renewalTarget = perfilIndependienteSesionActual
+    ? { targetId: perfilIndependienteSesionActual.id, targetKind: 'booking_entity' }
+    : barberoSesionActual
+      ? cuentaBloqueada({ ...sedeBarberoAutenticado, accessDisabled: false }, currentTime)
         ? { targetId: sedeBarberoAutenticado?.id, targetKind: 'tenant' }
-        : { targetId: usuarioAutenticado.barberoObj.id, targetKind: 'booking_entity' }
+        : { targetId: barberoSesionActual.id, targetKind: 'booking_entity' }
       : usuarioAutenticado?.tenantObj
         ? { targetId: usuarioAutenticado.tenantObj.id, targetKind: 'tenant' }
         : null;
@@ -749,22 +759,28 @@ export default function App() {
     ? tenants.find(tenant => tenant.id === renewalTarget.targetId)
     : [...perfilesIndependientes, ...barberos].find(account => account.id === renewalTarget?.targetId);
   const renewalSubscriptionExpiresAt = renewalAccount?.subscription_expires_at || null;
+  const cuentaSesionBloqueadaManualmente = Boolean(
+    usuarioAutenticado?.manualAccessBlocked
+    || usuarioAutenticado?.cuentaSuspendidaManualmente
+    || barberoSesionActual?.accessBlocked
+    || barberoSesionActual?.accessDisabled
+    || perfilIndependienteSesionActual?.accessBlocked
+    || perfilIndependienteSesionActual?.accessDisabled
+    || (usuarioAutenticado?.tenantObj && cuentaSesion?.accessDisabled)
+    || cuentaSesion?.bloqueadoDesarrollador
+  );
   const cuentaSesionBloqueada = Boolean(usuarioAutenticado && usuarioAutenticado.role !== 'superadmin' && (
     usuarioAutenticado.cuentaSuspendida
-    || (usuarioAutenticado.barberoObj && (
-      barberoAccesoBloqueado(usuarioAutenticado.barberoObj, currentTime)
-    ))
-    || (usuarioAutenticado.perfilIndepObj && (
-      barberoAccesoBloqueado(usuarioAutenticado.perfilIndepObj, currentTime)
-    ))
-    || (cuentaSesion && cuentaBloqueada(cuentaSesion, currentTime))
+    || (barberoSesionActual && barberoAccesoBloqueado(barberoSesionActual, currentTime))
+    || (perfilIndependienteSesionActual && barberoAccesoBloqueado(perfilIndependienteSesionActual, currentTime))
+    || (cuentaSesionParaAcceso && cuentaBloqueada(cuentaSesionParaAcceso, currentTime))
   ));
   const suscripcionSesionVencida = Boolean(
-    (usuarioAutenticado?.barberoObj && cicloDePagoVencido(usuarioAutenticado.barberoObj))
-    || (usuarioAutenticado?.perfilIndepObj && cicloDePagoVencido(usuarioAutenticado.perfilIndepObj))
+    (barberoSesionActual && cicloDePagoVencido(barberoSesionActual))
+    || (perfilIndependienteSesionActual && cicloDePagoVencido(perfilIndependienteSesionActual))
     || (cuentaSesion && cicloDePagoVencido(cuentaSesion))
   );
-  const independentWarningUntil = usuarioAutenticado?.barberoObj?.independentWarningUntil || null;
+  const independentWarningUntil = barberoSesionActual?.independentWarningUntil || null;
   const independentWarningExpired = usuarioAutenticado?.role === 'barber'
     && Boolean(independentWarningUntil)
     && new Date(independentWarningUntil).getTime() <= currentTime;
@@ -1024,6 +1040,9 @@ export default function App() {
         perfilRole: userObj.role,
         role: 'cuenta_bloqueada',
         cuentaSuspendida: true,
+        manualAccessBlocked: Boolean(
+          userObj.manualAccessBlocked || cuenta.accessDisabled || cuenta.bloqueadoDesarrollador
+        ),
         cuentaNombre: nombreCuenta
       });
       return;
@@ -1039,7 +1058,7 @@ export default function App() {
       .maybeSingle();
     if (profileError) throw profileError;
     if (!profile) throw new Error('Tu cuenta no tiene un perfil de acceso configurado. Contacta al desarrollador.');
-    if (profile.disabled_at) throw new Error('Esta cuenta fue desactivada por el desarrollador.');
+    if (profile.disabled_at) throw new Error('Esta cuenta tiene un bloqueo manual del desarrollador. La suscripción y los registros se conservan; contacta al desarrollador para desbloquearla.');
     let developerConfig = null;
     let isDeveloper = isDeveloperAccount(profile, session.user.email, null);
     try {
@@ -1241,7 +1260,10 @@ export default function App() {
     }
 
     const tenant = mappedTenants.find(item => item.id === profile.tenant_id);
-    if (tenant && cuentaBloqueada(tenant)) {
+    if (tenant && cuentaBloqueada({
+      ...tenant,
+      accessDisabled: profile.role === 'admin' ? tenant.accessDisabled : false
+    })) {
       const localRole = profile.role === 'barber' ? 'barbero' : profile.role === 'independent' ? 'barbero_independiente' : 'admin';
       iniciarSesionDeCuenta({
         id: profile.id,
@@ -1263,6 +1285,7 @@ export default function App() {
         username: profile.username || session.user.email,
         nombre: profile.display_name,
         role: localRole,
+        manualAccessBlocked: Boolean(entity.accessBlocked || entity.accessDisabled),
         ...entityUser
       }, { estadoLicencia: 'Pausada', diasRestantes: 0 }, tenant?.nombreBarberia || 'la barbería');
       return;
@@ -1523,6 +1546,7 @@ export default function App() {
           <VistaCuentaBloqueada
             usuario={usuarioAutenticado}
             suscripcionVencida={suscripcionSesionVencida}
+            manualAccessBlocked={cuentaSesionBloqueadaManualmente}
             devConfig={devConfig}
             developerConfig={platformDeveloperConfig}
             renewalTarget={renewalTarget}
@@ -1561,7 +1585,7 @@ export default function App() {
 
         {activeRole === 'barbero' && (
           <VistaBarbero
-            barberoActual={usuarioAutenticado?.barberoObj || barberos[0]} 
+            barberoActual={barberoSesionActual || barberos[0]}
             citas={citas} 
             onCrearCita={crearCitaDesdePanel}
             onActualizarCita={actualizarCitaPersistida}
@@ -1572,9 +1596,9 @@ export default function App() {
             platformDeveloperConfig={platformDeveloperConfig}
             onRedeemSubscription={redeemAccountSubscription}
             renewalTarget={renewalTarget}
-            licenciaVencida={cuentaBloqueada(sedeBarberoAutenticado)}
+            licenciaVencida={cuentaBloqueada({ ...sedeBarberoAutenticado, accessDisabled: false })}
             uiMode={sedeBarberoAutenticado?.uiMode || 'full'}
-            outOfHoursPaused={Boolean(usuarioAutenticado?.barberoObj?.outOfHoursPaused)}
+            outOfHoursPaused={Boolean(barberoSesionActual?.outOfHoursPaused)}
             independentWarningUntil={independentWarningUntil}
             currentTime={currentTime}
             onSaveProfileFields={persistUserProfileFields}
@@ -1641,7 +1665,6 @@ export default function App() {
             tenantPrincipal={tenantPrincipal}
             setTenants={setTenants}
             tenants={tenants}
-            onSaveProfileFields={persistUserProfileFields}
             agendaPausadaSede={(tenantActualParaAdmin?.bookingBlackouts || []).some(blackout => (
               blackout.date === fechaLocalIso() && blackout.shift === 'Día completo'
             ))}
@@ -1841,7 +1864,7 @@ function LogoUploader({ nombre, logo, onChange }) {
   );
 }
 
-function VistaCuentaBloqueada({ usuario, suscripcionVencida, devConfig, developerConfig, renewalTarget, subscriptionExpiresAt, currentTime, onRedeemSubscription, onCerrarSesion }) {
+function VistaCuentaBloqueada({ usuario, suscripcionVencida, manualAccessBlocked, devConfig, developerConfig, renewalTarget, subscriptionExpiresAt, currentTime, onRedeemSubscription, onCerrarSesion }) {
   const numeroSoporte = devConfig?.whatsappSoporte || '573001234567';
   const mensaje = `Hola, necesito ayuda para activar la cuenta de ${usuario?.cuentaNombre || 'mi barbería'}.`;
   const urlWhatsapp = `https://wa.me/${numeroSoporte}?text=${encodeURIComponent(mensaje)}`;
@@ -1854,9 +1877,13 @@ function VistaCuentaBloqueada({ usuario, suscripcionVencida, devConfig, develope
   return (
     <div style={{ backgroundColor: '#0f172a', border: '1px solid #f43f5e', borderRadius: '16px', padding: '24px', textAlign: 'center', maxWidth: '520px', margin: '40px auto' }}>
       <AlertTriangle style={{ width: '48px', height: '48px', color: '#f43f5e', margin: '0 auto 12px auto' }} />
-      <h2 style={{ color: '#f43f5e', margin: '0 0 8px 0', fontSize: '20px' }}>{suscripcionVencida ? 'Suscripción vencida' : 'Cuenta temporalmente bloqueada'}</h2>
+      <h2 style={{ color: '#f43f5e', margin: '0 0 8px 0', fontSize: '20px' }}>
+        {manualAccessBlocked ? 'Cuenta bloqueada manualmente' : suscripcionVencida ? 'Suscripción vencida' : 'Cuenta temporalmente bloqueada'}
+      </h2>
       <p style={{ color: '#cbd5e1', fontSize: '13px', margin: '0 0 16px 0', lineHeight: '1.5' }}>
-        {suscripcionVencida
+        {manualAccessBlocked
+          ? 'El desarrollador bloqueó manualmente el acceso a esta cuenta. La fecha de suscripción y los registros se conservan; el desarrollador puede desbloquearla sin renovarla.'
+          : suscripcionVencida
           ? `La suscripción de ${usuario?.cuentaNombre || 'esta cuenta'} venció. El desarrollador debe asignar o renovar el plan.`
           : `${usuario?.cuentaNombre || 'Esta cuenta'} no puede usar las funciones de la plataforma. Contacta al desarrollador para solicitar la activación.`}
       </p>
@@ -3605,7 +3632,7 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
   );
 }
 
-function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, onEliminarCita, currentTime, barberos, setBarberos, productos, setProductos, servicios, setServicios, devConfig, platformDeveloperConfig, onRedeemSubscription, licenciaVencida, incentivos, setIncentivos, credencialesAdmin, setCredencialesAdmin, tenantPrincipal, setTenants, tenants, onSaveProfileFields, agendaPausadaSede, bookingBlackouts, setBookingBlackouts, chairFeeConfig, setChairFeeConfig, logo, onLogoChange, showPlanInfo = false, uiMode = 'full', membershipPlanName = '', membershipPriceCop = 0, membershipMaxBarbers = 4, membershipExpiresAt }) {
+function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, onEliminarCita, currentTime, barberos, setBarberos, productos, setProductos, servicios, setServicios, devConfig, platformDeveloperConfig, onRedeemSubscription, licenciaVencida, incentivos, setIncentivos, credencialesAdmin, setCredencialesAdmin, tenantPrincipal, setTenants, tenants, agendaPausadaSede, bookingBlackouts, setBookingBlackouts, chairFeeConfig, setChairFeeConfig, logo, onLogoChange, showPlanInfo = false, uiMode = 'full', membershipPlanName = '', membershipPriceCop = 0, membershipMaxBarbers = 4, membershipExpiresAt }) {
   const [tab, setTab] = useState('resumen');
   const isDeveloperView = usuario?.role === 'superadmin';
   const isBasicMode = uiMode === 'basic';
@@ -3613,8 +3640,6 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, o
   const [outsideHoursExpanded, setOutsideHoursExpanded] = useState(false);
   const [outsideHoursError, setOutsideHoursError] = useState('');
   const [outsideHoursSavingId, setOutsideHoursSavingId] = useState('');
-  const [selfManagementSavingId, setSelfManagementSavingId] = useState('');
-  const [selfManagementError, setSelfManagementError] = useState('');
   const [newBarberPlan, setNewBarberPlan] = useState(defaultSubscriptionPlan);
   const tenantActivo = tenantActualParaAdmin || tenantPrincipal;
   const maxBarbersForTenant = Number(tenantActivo?.maxBarbers) || 4;
@@ -4180,47 +4205,6 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, o
   const barberosDeEstaSede = barberos.filter(b => (
     b.sedeId === tenantActivo.id || (!b.sedeId && !supabaseConfigured)
   ));
-  const barberSelfManagementState = (barber) => (
-    barber.barberSelfManagement || readSelfManagementTimer(
-      barber.authUserId || barber.user_id || barber.userId || barber.profile_id || barber.profileId || barber.id
-    )
-  );
-  const activateBarberSelfManagement = async (barber) => {
-    const profileId = barber.authUserId
-      || barber.user_id
-      || barber.userId
-      || barber.profile_id
-      || barber.profileId
-      || barber.id;
-    if (!onSaveProfileFields) {
-      setSelfManagementError('No está disponible la persistencia del perfil.');
-      return;
-    }
-
-    const now = Number(currentTime) || Date.now();
-    const previous = barber.barberSelfManagement || readSelfManagementTimer(profileId);
-    const next = {
-      ...previous,
-      enabled: true,
-      hidden: false,
-      paused: false,
-      blocked: false,
-      startedAt: new Date(now).toISOString(),
-      expiresAt: new Date(now + SELF_MANAGEMENT_TRIAL_MS).toISOString(),
-      remainingMs: SELF_MANAGEMENT_TRIAL_MS
-    };
-
-    setSelfManagementSavingId(barber.id);
-    setSelfManagementError('');
-    try {
-      const result = await onSaveProfileFields(barber, { barber_self_management: next });
-      setSelfManagementError(result.warning || '');
-    } catch (error) {
-      setSelfManagementError(`No se pudo activar el espacio de autogestión: ${error.message}`);
-    } finally {
-      setSelfManagementSavingId('');
-    }
-  };
   const barberEntityIds = new Set(barberosDeEstaSede.map(barber => barber.id));
   const barberNames = new Set(barberosDeEstaSede.map(barber => (barber.nombre || '').trim().toLocaleLowerCase('es')));
   const citasDeEstaSede = citas.filter(appointment => {
@@ -4621,7 +4605,6 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, o
             <button type="submit" style={{ backgroundColor: '#f59e0b', color: '#020617', border: 'none', padding: '6px', borderRadius: '4px', fontWeight: 'bold', cursor: 'pointer', fontSize: '11px', gridColumn: '1 / -1' }}>Registrar Nuevo Barbero en {tenantActivo.nombreBarberia}</button>
           </form>
 
-          {selfManagementError && <p role="alert" style={{ margin: 0, color: '#fca5a5', fontSize: '11px' }}>{selfManagementError}</p>}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '12px' }}>
             {barberosDeEstaSede.map(b => (
               <div key={b.id} style={{ backgroundColor: '#0f172a', border: '1px solid rgba(245, 158, 11, 0.3)', padding: '12px', borderRadius: '10px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -4635,20 +4618,6 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, o
                   </p>
                   {b.outOfHoursPaused && <p style={{ margin: '4px 0', color: '#fbbf24', fontSize: '10px' }}>Pausa por horario habitual activa; no afecta silla ni pagos.</p>}
                 </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', borderTop: '1px solid #1e293b', paddingTop: '7px' }}>
-                  <span style={{ color: '#93c5fd', fontSize: '10px' }}>
-                    Espacio de autogestión e insumos: {barberSelfManagementState(b).enabled ? 'activado' : 'inactivo'}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => activateBarberSelfManagement(b)}
-                    disabled={selfManagementSavingId === b.id}
-                    style={{ backgroundColor: '#1d4ed8', color: '#fff', border: 0, borderRadius: '5px', padding: '6px 9px', cursor: selfManagementSavingId === b.id ? 'wait' : 'pointer', fontSize: '10px', fontWeight: 'bold' }}
-                  >
-                    {selfManagementSavingId === b.id ? 'Guardando…' : 'Activar / renovar 30 días'}
-                  </button>
-                </div>
-                 
                 <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
                   <button type="button" onClick={() => cambiarPausaFueraHorario(b)} disabled={outsideHoursSavingId === b.id} style={{ backgroundColor: b.outOfHoursPaused ? '#065f46' : '#78350f', color: '#fff', border: 'none', padding: '4px 8px', borderRadius: '4px', fontSize: '10px', fontWeight: 'bold', cursor: outsideHoursSavingId === b.id ? 'wait' : 'pointer' }}>
                     {outsideHoursSavingId === b.id ? 'Guardando…' : b.outOfHoursPaused ? 'Reanudar por horario' : 'Pausar por horario'}
@@ -4980,6 +4949,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
   const [newIndependentUiMode, setNewIndependentUiMode] = useState('full');
   const [newIndependentShowChairRent, setNewIndependentShowChairRent] = useState(false);
   const [selfManagementControlsError, setSelfManagementControlsError] = useState('');
+  const [manualAccountLockBusyKey, setManualAccountLockBusyKey] = useState('');
   const [independentWarningControlsError, setIndependentWarningControlsError] = useState('');
   const [activationCode, setActivationCode] = useState('');
   const [activationTarget, setActivationTarget] = useState('');
@@ -5491,6 +5461,8 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       next.startedAt = new Date(now).toISOString();
       next.expiresAt = new Date(now + SELF_MANAGEMENT_TRIAL_MS).toISOString();
       next.remainingMs = SELF_MANAGEMENT_TRIAL_MS;
+    } else if (action === 'deactivate') {
+      next.enabled = false;
     } else if (action === 'hide') {
       next.hidden = !previous.hidden;
     } else if (action === 'pause') {
@@ -5523,12 +5495,15 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
   };
 
   const updateSiteSelfManagementTimers = async (tenantId, action) => {
-    const linkedBarbers = barberos.filter(barber => barber.sedeId === tenantId);
-    if (!linkedBarbers.length) {
+    const linkedProfiles = [
+      ...barberos.filter(barber => barber.sedeId === tenantId),
+      ...perfilesIndependientes.filter(profile => profile.sedeId === tenantId)
+    ];
+    if (!linkedProfiles.length) {
       setSelfManagementControlsError('Esta sede todavía no tiene barberos vinculados.');
       return;
     }
-    await Promise.all(linkedBarbers.map(barber => updateSelfManagementTimer(barber, action)));
+    await Promise.all(linkedProfiles.map(profile => updateSelfManagementTimer(profile, action)));
   };
 
   const getSelfManagementState = (profile) => (
@@ -5839,6 +5814,107 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     }
   };
 
+  const handleManualAccountLock = async (account, locked) => {
+    const targetKind = account.kind === 'tenant' ? 'tenant' : 'booking_entity';
+    const savingKey = `${targetKind}:${account.id}`;
+    setManualAccountLockBusyKey(savingKey);
+    try {
+      let result;
+      if (supabaseConfigured) {
+        const updateAccessCredential = action => requestStaffApi('/api/staff/credentials', {
+          method: 'PATCH',
+          body: JSON.stringify({ userId: account.userId, action })
+        });
+        if (locked) {
+          await updateAccessCredential('revoke');
+          try {
+            result = await updateManualAccountLock(supabase, {
+              targetKind,
+              targetId: account.id,
+              userId: account.userId,
+              locked,
+              now: new Date(currentTime)
+            });
+          } catch (error) {
+            try {
+              await updateAccessCredential('activate');
+            } catch (rollbackError) {
+              throw new Error(`No se pudo completar el bloqueo (${error.message}) ni restaurar el acceso (${rollbackError.message}).`);
+            }
+            throw error;
+          }
+        } else {
+          result = await updateManualAccountLock(supabase, {
+            targetKind,
+            targetId: account.id,
+            userId: account.userId,
+            locked,
+            now: new Date(currentTime)
+          });
+          try {
+            await updateAccessCredential('activate');
+          } catch (error) {
+            try {
+              await updateManualAccountLock(supabase, {
+                targetKind,
+                targetId: account.id,
+                userId: account.userId,
+                locked: true,
+                now: new Date(currentTime)
+              });
+            } catch (rollbackError) {
+              throw new Error(`No se pudo reactivar la cuenta (${error.message}) ni restaurar su bloqueo (${rollbackError.message}).`);
+            }
+            throw error;
+          }
+        }
+      } else {
+        result = {
+          profile: { id: account.userId, disabled_at: locked ? new Date(currentTime).toISOString() : null },
+          entity: targetKind === 'booking_entity'
+            ? { id: account.id, user_id: account.userId, access_blocked: locked }
+            : null
+        };
+      }
+      const accessDisabled = Boolean(result.profile.disabled_at);
+      const accessBlocked = result.entity?.access_blocked ?? locked;
+
+      setTenants(current => current.map(tenant => (
+        tenant.authUserId === account.userId || (targetKind === 'tenant' && tenant.id === account.id)
+          ? { ...tenant, accessDisabled }
+          : tenant
+      )));
+      setBarberos(current => current.map(barber => (
+        barber.authUserId === account.userId || (targetKind === 'booking_entity' && barber.id === account.id)
+          ? {
+            ...barber,
+            accessDisabled,
+            ...(targetKind === 'booking_entity' ? { accessBlocked } : {})
+          }
+          : barber
+      )));
+      setPerfilesIndependientes(current => current.map(profile => (
+        profile.authUserId === account.userId || (targetKind === 'booking_entity' && profile.id === account.id)
+          ? {
+            ...profile,
+            accessDisabled,
+            ...(targetKind === 'booking_entity' ? { accessBlocked } : {})
+          }
+          : profile
+      )));
+    } finally {
+      setManualAccountLockBusyKey('');
+    }
+  };
+
+  const toggleManualLockFromDeveloperCard = async (account, locked) => {
+    try {
+      await handleManualAccountLock(account, locked);
+    } catch (error) {
+      alert(error.message || 'No se pudo actualizar el bloqueo manual de la cuenta.');
+    }
+  };
+
   const handleToggleAutoExpirationExempt = async (account, exempt) => {
     if (!supabaseConfigured || !supabase) throw new Error('Conecta Supabase para guardar la exención.');
     const table = account.kind === 'tenant' ? 'tenants' : 'booking_entities';
@@ -6004,35 +6080,11 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
   };
 
   const handleBloquearIndependiente = async (account) => {
-    if (cicloDePagoVencido(account, currentTime)) {
-      alert('La suscripción venció. El desarrollador debe asignar un nuevo plan.');
-      return;
-    }
-    const accessBlocked = !barberoAccesoAnulado(account);
-    try {
-      let updatedEntity;
-      if (supabaseConfigured) {
-        const result = await requestStaffApi('/api/staff/update', {
-          method: 'PATCH',
-          body: JSON.stringify({ entityId: account.id, accessBlocked })
-        });
-        updatedEntity = result.entity;
-      }
-      const savedAccessBlocked = updatedEntity ? Boolean(updatedEntity.access_blocked) : accessBlocked;
-      setPerfilesIndependientes(current => current.map(item => item.id === account.id ? {
-        ...item,
-        accessBlocked: savedAccessBlocked,
-        active: updatedEntity?.active ?? !savedAccessBlocked,
-        isLocked: savedAccessBlocked || cicloDePagoVencido(account, currentTime),
-        expiresAt: updatedEntity?.expires_at || account.expiresAt,
-        isIndefinite: updatedEntity?.is_indefinite ?? account.isIndefinite
-      } : item));
-      alert(savedAccessBlocked
-        ? `Acceso bloqueado para ${account.nombreBarberia}.`
-        : `Acceso activado para ${account.nombreBarberia}.`);
-    } catch (error) {
-      alert(error.message || 'No se pudo cambiar el bloqueo del perfil independiente.');
-    }
+    await toggleManualLockFromDeveloperCard({
+      kind: 'independent',
+      id: account.id,
+      userId: account.authUserId
+    }, !Boolean(account.accessBlocked || account.accessDisabled));
   };
 
   const handleGuardarCredencialesSuperAdmin = (e) => {
@@ -6995,6 +7047,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
         canDelete={supabaseConfigured}
         onRenewSubscription={handleRenewSubscription}
         onToggleStatus={handleGlobalAccountStatus}
+        onToggleManualLock={handleManualAccountLock}
         onToggleAutoExpirationExempt={handleToggleAutoExpirationExempt}
         onHardDelete={handleHardDeleteAccount}
         onViewTenant={accederTenantTiempoReal}
@@ -7114,7 +7167,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
                   <button type="button" onClick={() => iniciarEdicionMembresia(t, 'tenant')} style={{ backgroundColor: '#7c3aed', color: '#fff', border: 'none', padding: '5px 8px', borderRadius: '6px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>Plan / interfaz</button>
                   {previousMembershipConfigs[`tenant:${t.id}`] && <button type="button" onClick={() => handleEmergencyMembershipRevert(t, 'tenant')} style={{ backgroundColor: '#991b1b', color: '#fff', border: '1px solid #f87171', padding: '5px 8px', borderRadius: '6px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>Reversión de Emergencia</button>}
                   {supabaseConfigured && t.authUserId && <button type="button" onClick={() => { setCuentaRestableciendoId(t.authUserId); setNuevaClaveCuenta(''); }} style={{ backgroundColor: '#3b82f6', color: '#fff', border: 'none', padding: '5px 8px', borderRadius: '6px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>Restablecer clave</button>}
-                  {supabaseConfigured && t.authUserId && <button type="button" onClick={() => handleCambiarAccesoCuenta(t.authUserId, t.accessDisabled ? 'activate' : 'revoke')} style={{ backgroundColor: t.accessDisabled ? '#065f46' : '#7f1d1d', color: '#fff', border: 'none', padding: '5px 8px', borderRadius: '6px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>{t.accessDisabled ? 'Habilitar acceso' : 'Anular acceso'}</button>}
+                  {t.authUserId && <button type="button" onClick={() => toggleManualLockFromDeveloperCard({ kind: 'tenant', id: t.id, userId: t.authUserId }, !Boolean(t.accessDisabled))} disabled={manualAccountLockBusyKey === `tenant:${t.id}`} style={{ backgroundColor: t.accessDisabled ? '#065f46' : '#7f1d1d', color: '#fff', border: 'none', padding: '5px 8px', borderRadius: '6px', cursor: manualAccountLockBusyKey === `tenant:${t.id}` ? 'wait' : 'pointer', fontSize: '10px', fontWeight: 'bold' }}>{manualAccountLockBusyKey === `tenant:${t.id}` ? 'Guardando…' : t.accessDisabled ? 'Desbloquear cuenta' : 'Bloquear cuenta'}</button>}
                   <button type="button" onClick={() => togglePausarTenant(t.id)} style={{ backgroundColor: t.estadoLicencia === 'Activa' ? '#78350f' : '#065f46', color: t.estadoLicencia === 'Activa' ? '#fcd34d' : '#34d399', border: 'none', padding: '5px 8px', borderRadius: '6px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>{t.estadoLicencia === 'Activa' ? 'Pausar' : 'Activar'}</button>
                   <button type="button" onClick={() => toggleBloqueoDesarrolladorTenant(t.id)} style={{ backgroundColor: t.bloqueadoDesarrollador ? '#065f46' : '#7f1d1d', color: '#fff', border: 'none', padding: '5px 8px', borderRadius: '6px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>{t.bloqueadoDesarrollador ? 'Quitar bloqueo técnico' : 'Bloquear por mantenimiento'}</button>
                   {!supabaseConfigured && <button type="button" onClick={() => eliminarTenant(t.id, t.nombreBarberia)} style={{ backgroundColor: '#450a0a', color: '#f87171', border: '1px solid #ef4444', padding: '5px 8px', borderRadius: '6px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>Eliminar</button>}
@@ -7128,10 +7181,11 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
               />
 
               <section style={{ borderTop: '1px solid #1e293b', paddingTop: '8px' }}>
-                <h4 style={{ color: '#93c5fd', fontSize: '11px', margin: '0 0 4px' }}>Autogestión de silla e insumos · controles de sede</h4>
-                <p style={{ color: '#94a3b8', fontSize: '9px', margin: '0 0 7px' }}>Este temporizador habilita únicamente el espacio opcional del barbero y se sincroniza con Supabase y este navegador; no altera pagos ni bloqueos de silla.</p>
+                <h4 style={{ color: '#93c5fd', fontSize: '11px', margin: '0 0 4px' }}>Autogestión de silla e insumos · control exclusivo del desarrollador</h4>
+                <p style={{ color: '#94a3b8', fontSize: '9px', margin: '0 0 7px' }}>El desarrollador administra este espacio; se sincroniza con Supabase y este navegador, y no altera pagos ni bloqueos de silla.</p>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
                   <button type="button" onClick={() => updateSiteSelfManagementTimers(t.id, 'activate')} style={{ backgroundColor: '#1d4ed8', color: '#fff', border: 0, borderRadius: '4px', padding: '5px 7px', cursor: 'pointer', fontSize: '9px' }}>Activar 30 días para la sede</button>
+                  <button type="button" onClick={() => updateSiteSelfManagementTimers(t.id, 'deactivate')} style={{ backgroundColor: '#475569', color: '#fff', border: 0, borderRadius: '4px', padding: '5px 7px', cursor: 'pointer', fontSize: '9px' }}>Desactivar espacio por sede</button>
                   <button type="button" onClick={() => updateSiteSelfManagementTimers(t.id, 'hide')} style={{ backgroundColor: '#475569', color: '#fff', border: 0, borderRadius: '4px', padding: '5px 7px', cursor: 'pointer', fontSize: '9px' }}>Ocultar / mostrar por sede</button>
                   <button type="button" onClick={() => updateSiteSelfManagementTimers(t.id, 'pause')} style={{ backgroundColor: '#92400e', color: '#fff', border: 0, borderRadius: '4px', padding: '5px 7px', cursor: 'pointer', fontSize: '9px' }}>Pausar / reanudar por sede</button>
                   <button type="button" onClick={() => updateSiteSelfManagementTimers(t.id, 'extend')} style={{ backgroundColor: '#065f46', color: '#fff', border: 0, borderRadius: '4px', padding: '5px 7px', cursor: 'pointer', fontSize: '9px' }}>Extender 30 días por sede</button>
@@ -7204,8 +7258,8 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
                   </p>
                 </div>
                 <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                  <button type="button" onClick={() => handleBloquearIndependiente(pi)} disabled={cicloDePagoVencido(pi, currentTime)} style={{ backgroundColor: barberoAccesoAnulado(pi) ? '#065f46' : '#92400e', color: '#fff', border: 'none', padding: '5px 8px', borderRadius: '6px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>
-                    {cicloDePagoVencido(pi, currentTime) ? 'Suscripción vencida' : barberoAccesoAnulado(pi) ? 'Activar acceso' : 'Bloquear acceso'}
+                  <button type="button" onClick={() => handleBloquearIndependiente(pi)} disabled={manualAccountLockBusyKey === `booking_entity:${pi.id}`} style={{ backgroundColor: pi.accessBlocked || pi.accessDisabled ? '#065f46' : '#7f1d1d', color: '#fff', border: 'none', padding: '5px 8px', borderRadius: '6px', cursor: manualAccountLockBusyKey === `booking_entity:${pi.id}` ? 'wait' : 'pointer', fontSize: '10px', fontWeight: 'bold' }}>
+                    {manualAccountLockBusyKey === `booking_entity:${pi.id}` ? 'Guardando…' : pi.accessBlocked || pi.accessDisabled ? 'Desbloquear cuenta' : 'Bloquear cuenta'}
                   </button>
                   <button type="button" onClick={() => accederIndependienteTiempoReal(pi)} style={{ backgroundColor: '#3b82f6', color: '#fff', border: 'none', padding: '5px 8px', borderRadius: '6px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>Ver</button>
                   <button type="button" onClick={() => iniciarEdicionIndependiente(pi)} style={{ backgroundColor: '#f59e0b', color: '#020617', border: 'none', padding: '5px 8px', borderRadius: '6px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>{supabaseConfigured ? 'Editar nombre' : 'Editar Claves'}</button>
@@ -7216,7 +7270,6 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
                   </label>
                   {previousMembershipConfigs[`independent:${pi.id}`] && <button type="button" onClick={() => handleEmergencyMembershipRevert(pi, 'independent')} style={{ backgroundColor: '#991b1b', color: '#fff', border: '1px solid #f87171', padding: '5px 8px', borderRadius: '6px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>Reversión de Emergencia</button>}
                   {supabaseConfigured && pi.authUserId && <button type="button" onClick={() => { setCuentaRestableciendoId(pi.authUserId); setNuevaClaveCuenta(''); }} style={{ backgroundColor: '#3b82f6', color: '#fff', border: 'none', padding: '5px 8px', borderRadius: '6px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>Restablecer clave</button>}
-                  {supabaseConfigured && pi.authUserId && <button type="button" onClick={() => handleCambiarAccesoCuenta(pi.authUserId, pi.accessDisabled ? 'activate' : 'revoke')} style={{ backgroundColor: pi.accessDisabled ? '#065f46' : '#7f1d1d', color: '#fff', border: 'none', padding: '5px 8px', borderRadius: '6px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>{pi.accessDisabled ? 'Habilitar acceso' : 'Anular acceso'}</button>}
                   <button type="button" onClick={() => togglePausarIndependiente(pi.id)} style={{ backgroundColor: pi.estadoLicencia === 'Activa' ? '#78350f' : '#065f46', color: pi.estadoLicencia === 'Activa' ? '#fcd34d' : '#34d399', border: 'none', padding: '5px 8px', borderRadius: '6px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>
                     {pi.estadoLicencia === 'Activa' ? 'Pausar' : 'Activar'}
                   </button>
@@ -7226,6 +7279,24 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
                   {!supabaseConfigured && <button type="button" onClick={() => eliminarPerfilIndependiente(pi.id, pi.nombreBarberia)} style={{ backgroundColor: '#450a0a', color: '#f87171', border: '1px solid #ef4444', padding: '5px 8px', borderRadius: '6px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>Eliminar</button>}
                 </div>
               </div>
+
+              <section style={{ borderTop: '1px solid #1e293b', paddingTop: '8px' }}>
+                <h4 style={{ color: '#93c5fd', fontSize: '11px', margin: '0 0 4px' }}>Espacio de insumos · control exclusivo del desarrollador</h4>
+                <p style={{ color: '#94a3b8', fontSize: '9px', margin: '0 0 7px' }}>
+                  Estado: {getSelfManagementState(pi).enabled
+                    ? getSelfManagementState(pi).blocked ? 'bloqueado' : getSelfManagementState(pi).hidden ? 'oculto' : 'activo'
+                    : 'desactivado'}
+                  {getSelfManagementState(pi).expiresAt ? ` · vence ${new Date(getSelfManagementState(pi).expiresAt).toLocaleString('es-CO')}` : ''}
+                </p>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+                  <button type="button" onClick={() => updateSelfManagementTimer(pi, 'activate')} style={{ backgroundColor: '#1d4ed8', color: '#fff', border: 0, borderRadius: '4px', padding: '5px 7px', cursor: 'pointer', fontSize: '9px' }}>Activar / renovar 30 días</button>
+                  <button type="button" onClick={() => updateSelfManagementTimer(pi, 'deactivate')} disabled={!getSelfManagementState(pi).enabled} style={{ backgroundColor: '#475569', color: '#fff', border: 0, borderRadius: '4px', padding: '5px 7px', cursor: getSelfManagementState(pi).enabled ? 'pointer' : 'not-allowed', fontSize: '9px' }}>Desactivar espacio</button>
+                  <button type="button" onClick={() => updateSelfManagementTimer(pi, 'hide')} style={{ backgroundColor: '#475569', color: '#fff', border: 0, borderRadius: '4px', padding: '5px 7px', cursor: 'pointer', fontSize: '9px' }}>{getSelfManagementState(pi).hidden ? 'Mostrar espacio' : 'Ocultar espacio'}</button>
+                  <button type="button" onClick={() => updateSelfManagementTimer(pi, 'pause')} style={{ backgroundColor: '#92400e', color: '#fff', border: 0, borderRadius: '4px', padding: '5px 7px', cursor: 'pointer', fontSize: '9px' }}>{getSelfManagementState(pi).paused ? 'Reanudar temporizador' : 'Pausar temporizador'}</button>
+                  <button type="button" onClick={() => updateSelfManagementTimer(pi, 'extend')} style={{ backgroundColor: '#065f46', color: '#fff', border: 0, borderRadius: '4px', padding: '5px 7px', cursor: 'pointer', fontSize: '9px' }}>Extender 30 días</button>
+                  <button type="button" onClick={() => updateSelfManagementTimer(pi, 'block')} style={{ backgroundColor: '#7f1d1d', color: '#fff', border: 0, borderRadius: '4px', padding: '5px 7px', cursor: 'pointer', fontSize: '9px' }}>{getSelfManagementState(pi).blocked ? 'Habilitar espacio' : 'Bloquear espacio'}</button>
+                </div>
+              </section>
 
               <LogoUploader
                 nombre={pi.nombreBarberia}
@@ -7302,7 +7373,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
 
       <div style={{ backgroundColor: '#0f172a', border: '1px solid rgba(245, 158, 11, 0.3)', padding: '14px', borderRadius: '10px' }}>
         <h3 style={{ margin: '0 0 10px 0', color: '#fbbf24', fontSize: '13px' }}>{supabaseConfigured ? 'Cuentas de barberos y control de acceso' : 'Control Desarrollador: Cuentas de Barberos de la Sede'}</h3>
-        <p style={{ color: '#94a3b8', fontSize: '9px', margin: '0 0 10px' }}>Los controles de autogestión se guardan en Supabase y en este navegador, separados del estado operativo de silla y del bloqueo por pago.</p>
+        <p style={{ color: '#94a3b8', fontSize: '9px', margin: '0 0 10px' }}>Solo el desarrollador puede activar, desactivar, ocultar o bloquear el espacio. Los ajustes se guardan en Supabase y en este navegador, separados del estado operativo de silla y del bloqueo por pago.</p>
         {selfManagementControlsError && <p role="alert" style={{ color: '#fca5a5', fontSize: '10px' }}>{selfManagementControlsError}</p>}
         {independentWarningControlsError && <p role="alert" style={{ color: '#fca5a5', fontSize: '10px' }}>{independentWarningControlsError}</p>}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '10px' }}>
@@ -7330,6 +7401,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
                 </span>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
                   <button type="button" onClick={() => updateSelfManagementTimer(b, 'activate')} style={{ backgroundColor: '#1d4ed8', color: '#fff', border: 0, borderRadius: '4px', padding: '5px 7px', cursor: 'pointer', fontSize: '9px' }}>Activar 30 días</button>
+                  <button type="button" onClick={() => updateSelfManagementTimer(b, 'deactivate')} disabled={!getSelfManagementState(b).enabled} style={{ backgroundColor: '#475569', color: '#fff', border: 0, borderRadius: '4px', padding: '5px 7px', cursor: getSelfManagementState(b).enabled ? 'pointer' : 'not-allowed', fontSize: '9px' }}>Desactivar espacio</button>
                   <button type="button" onClick={() => updateSelfManagementTimer(b, 'hide')} style={{ backgroundColor: '#475569', color: '#fff', border: 0, borderRadius: '4px', padding: '5px 7px', cursor: 'pointer', fontSize: '9px' }}>{getSelfManagementState(b).hidden ? 'Mostrar espacio' : 'Ocultar espacio'}</button>
                   <button type="button" onClick={() => updateSelfManagementTimer(b, 'pause')} style={{ backgroundColor: '#92400e', color: '#fff', border: 0, borderRadius: '4px', padding: '5px 7px', cursor: 'pointer', fontSize: '9px' }}>{getSelfManagementState(b).paused ? 'Reanudar temporizador' : 'Pausar temporizador'}</button>
                   <button type="button" onClick={() => updateSelfManagementTimer(b, 'extend')} style={{ backgroundColor: '#065f46', color: '#fff', border: 0, borderRadius: '4px', padding: '5px 7px', cursor: 'pointer', fontSize: '9px' }}>Extender 30 días</button>

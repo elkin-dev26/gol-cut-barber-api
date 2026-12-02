@@ -161,6 +161,201 @@ export const evaluateAutoSubscriptionLock = (account, developerConfig, now = new
   return currentTime > expiresAt + graceDays * DAY_MS;
 };
 
+export const updateManualAccountLock = async (
+  supabase,
+  { targetKind, targetId, userId, locked, now = new Date() }
+) => {
+  if (!supabase || typeof supabase.from !== 'function') {
+    throw new Error('Supabase no está disponible para guardar el bloqueo manual.');
+  }
+  if (typeof locked !== 'boolean') throw new Error('El estado del bloqueo manual no es válido.');
+  if (!['tenant', 'booking_entity'].includes(targetKind) || !targetId) {
+    throw new Error('No se pudo identificar la cuenta para actualizar el bloqueo manual.');
+  }
+  const currentTime = timestamp(now);
+  if (currentTime === null) throw new Error('La fecha del bloqueo manual no es válida.');
+  const disabledAt = locked ? new Date(currentTime).toISOString() : null;
+
+  if (targetKind === 'tenant') {
+    if (!userId) throw new Error('No se encontró el perfil de usuario administrador de la sede.');
+    const profileRead = await supabase
+      .from('user_profiles')
+      .select('id,disabled_at')
+      .eq('id', userId)
+      .maybeSingle();
+    if (profileRead.error) throw profileRead.error;
+    if (!profileRead.data) throw new Error('No se encontró el perfil administrador para bloquear la sede.');
+    const profileUpdate = await supabase
+      .from('user_profiles')
+      .update({ disabled_at: disabledAt })
+      .eq('id', userId)
+      .select('id,disabled_at')
+      .maybeSingle();
+    return {
+      profile: requireResult(profileUpdate, 'No se pudo guardar el bloqueo del administrador.'),
+      entity: null
+    };
+  }
+
+  const entityRead = await supabase
+    .from('booking_entities')
+    .select('id,user_id,access_blocked')
+    .eq('id', targetId)
+    .maybeSingle();
+  if (entityRead.error) throw entityRead.error;
+  if (!entityRead.data) throw new Error('No se encontró la entidad de reserva para bloquear.');
+  const profileId = userId || entityRead.data.user_id;
+  if (!profileId) throw new Error('No se encontró el perfil de usuario asociado al barbero.');
+  if (entityRead.data.user_id && String(entityRead.data.user_id) !== String(profileId)) {
+    throw new Error('El perfil de usuario no coincide con la entidad de reserva.');
+  }
+
+  const profileRead = await supabase
+    .from('user_profiles')
+    .select('id,disabled_at')
+    .eq('id', profileId)
+    .maybeSingle();
+  if (profileRead.error) throw profileRead.error;
+  if (!profileRead.data) throw new Error('No se encontró el perfil del barbero para bloquear.');
+
+  const profileUpdate = await supabase
+    .from('user_profiles')
+    .update({ disabled_at: disabledAt })
+    .eq('id', profileId)
+    .select('id,disabled_at')
+    .maybeSingle();
+  const updatedProfile = requireResult(profileUpdate, 'No se pudo guardar el bloqueo del perfil.');
+
+  try {
+    const entityUpdate = await supabase
+      .from('booking_entities')
+      .update({ access_blocked: locked })
+      .eq('id', targetId)
+      .select('id,user_id,access_blocked,active')
+      .maybeSingle();
+    const updatedEntity = requireResult(entityUpdate, 'No se pudo guardar el bloqueo de la entidad.');
+    return { profile: updatedProfile, entity: updatedEntity };
+  } catch (error) {
+    try {
+      const rollback = await supabase
+        .from('user_profiles')
+        .update({ disabled_at: profileRead.data.disabled_at || null })
+        .eq('id', profileId)
+        .select('id')
+        .maybeSingle();
+      requireResult(rollback, 'No se pudo restaurar el estado anterior del perfil.');
+    } catch (rollbackError) {
+      throw new Error(`No se pudo actualizar la entidad (${error.message}) ni restaurar el perfil (${rollbackError.message}).`);
+    }
+    throw error;
+  }
+};
+
+const normalizeSupplyLabel = (value) => String(value || '')
+  .trim()
+  .replace(/\s+/g, ' ')
+  .normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '')
+  .toLocaleLowerCase('es');
+
+const localDateKey = (date) => (
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+);
+
+export const aggregateSupplyConsumption = (
+  accounts,
+  { period = 'current_month', now = new Date() } = {}
+) => {
+  if (!['current_month', 'previous_month', 'all_time'].includes(period)) {
+    throw new Error('El periodo de consumo de insumos no es válido.');
+  }
+  const currentTime = timestamp(now);
+  if (currentTime === null) throw new Error('La fecha para el análisis de insumos no es válida.');
+
+  const currentDate = new Date(currentTime);
+  const currentMonthStart = new Date(currentDate.getFullYear(), currentDate.getMonth(), 1);
+  const nextMonthStart = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 1);
+  const periodStart = period === 'previous_month'
+    ? new Date(currentDate.getFullYear(), currentDate.getMonth() - 1, 1)
+    : currentMonthStart;
+  const periodEnd = period === 'previous_month' ? currentMonthStart : nextMonthStart;
+  const startKey = localDateKey(periodStart);
+  const endKey = localDateKey(periodEnd);
+  const items = new Map();
+  const reportingAccounts = new Set();
+  let totalSpent = 0;
+
+  (accounts || []).forEach(account => {
+    const supplies = Array.isArray(account?.barberSupplies)
+      ? account.barberSupplies
+      : Array.isArray(account?.barber_supplies)
+        ? account.barber_supplies
+        : [];
+    supplies.forEach(supply => {
+      const purchaseDate = String(supply?.purchasedAt || supply?.purchased_at || supply?.date || '').slice(0, 10);
+      if (period !== 'all_time' && (!purchaseDate || purchaseDate < startKey || purchaseDate >= endKey)) return;
+
+      const rawQuantity = supply?.quantity ?? supply?.cantidad ?? supply?.qty;
+      const quantity = rawQuantity === undefined || rawQuantity === null || rawQuantity === ''
+        ? 1
+        : Number(rawQuantity);
+      const explicitTotal = supply?.totalPrice ?? supply?.total_price;
+      const pricePerUnit = Number(supply?.unitPrice ?? supply?.unit_price ?? supply?.price ?? supply?.precio);
+      if (!Number.isFinite(quantity) || quantity <= 0 || !Number.isFinite(pricePerUnit) || pricePerUnit < 0) return;
+      const amount = explicitTotal === undefined || explicitTotal === null || explicitTotal === ''
+        ? pricePerUnit * quantity
+        : Number(explicitTotal);
+      if (!Number.isFinite(amount) || amount < 0) return;
+
+      const displayName = String(supply?.name || supply?.nombre || supply?.product_name || 'Insumo sin nombre')
+        .trim()
+        .replace(/\s+/g, ' ');
+      const displayCategory = String(supply?.category || supply?.categoria || supply?.category_name || 'Sin categoría')
+        .trim()
+        .replace(/\s+/g, ' ');
+      const normalizedName = normalizeSupplyLabel(displayName) || 'insumo sin nombre';
+      const normalizedCategory = normalizeSupplyLabel(displayCategory) || 'sin categoria';
+      const key = `${normalizedCategory}\u0000${normalizedName}`;
+      const item = items.get(key) || {
+        name: normalizedName,
+        category: normalizedCategory,
+        quantity: 0,
+        totalSpent: 0
+      };
+      item.quantity += quantity;
+      item.totalSpent += amount;
+      items.set(key, item);
+      totalSpent += amount;
+      const reportingAccountId = account?.id || account?.authUserId || account?.user_id;
+      if (reportingAccountId) reportingAccounts.add(reportingAccountId);
+    });
+  });
+
+  const itemRanking = [...items.entries()]
+    .map(([key, item]) => ({
+      name: item.name,
+      category: item.category,
+      quantity: item.quantity,
+      averagePriceCop: item.quantity ? item.totalSpent / item.quantity : 0,
+      totalSpent: item.totalSpent,
+      sortKey: key
+    }))
+    .sort((left, right) => (
+      right.quantity - left.quantity
+      || right.totalSpent - left.totalSpent
+      || left.sortKey.localeCompare(right.sortKey, 'es')
+    ))
+    .map(({ sortKey, ...item }) => item);
+  const reporterCount = reportingAccounts.size;
+
+  return {
+    totalSpent,
+    averageTicket: reporterCount ? totalSpent / reporterCount : 0,
+    reportingAccounts: reporterCount,
+    itemRanking
+  };
+};
+
 export const isDeveloperAccount = (profile, email, developerConfig) => (
   profile?.role === 'developer'
   || profile?.is_co_developer === true
