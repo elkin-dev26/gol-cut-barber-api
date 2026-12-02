@@ -714,6 +714,10 @@ export default function App() {
       : usuarioAutenticado?.tenantObj
         ? { targetId: usuarioAutenticado.tenantObj.id, targetKind: 'tenant' }
         : null;
+  const renewalAccount = renewalTarget?.targetKind === 'tenant'
+    ? tenants.find(tenant => tenant.id === renewalTarget.targetId)
+    : [...perfilesIndependientes, ...barberos].find(account => account.id === renewalTarget?.targetId);
+  const renewalSubscriptionExpiresAt = renewalAccount?.subscription_expires_at || null;
   const cuentaSesionBloqueada = Boolean(usuarioAutenticado && usuarioAutenticado.role !== 'superadmin' && (
     usuarioAutenticado.cuentaSuspendida
     || (usuarioAutenticado.barberoObj && (
@@ -1463,6 +1467,8 @@ export default function App() {
             devConfig={devConfig}
             developerConfig={platformDeveloperConfig}
             renewalTarget={renewalTarget}
+            subscriptionExpiresAt={renewalSubscriptionExpiresAt}
+            currentTime={currentTime}
             onRedeemSubscription={redeemAccountSubscription}
             onCerrarSesion={handleCerrarSesion}
           />
@@ -1535,6 +1541,7 @@ export default function App() {
             devConfig={devConfig}
             platformDeveloperConfig={platformDeveloperConfig}
             onRedeemSubscription={redeemAccountSubscription}
+            currentTime={currentTime}
             activeRole={activeRole}
             isDeveloperView={isDeveloperView}
             uiMode={perfilIndependienteActual?.uiMode || 'full'}
@@ -1774,7 +1781,7 @@ function LogoUploader({ nombre, logo, onChange }) {
   );
 }
 
-function VistaCuentaBloqueada({ usuario, suscripcionVencida, devConfig, developerConfig, renewalTarget, onRedeemSubscription, onCerrarSesion }) {
+function VistaCuentaBloqueada({ usuario, suscripcionVencida, devConfig, developerConfig, renewalTarget, subscriptionExpiresAt, currentTime, onRedeemSubscription, onCerrarSesion }) {
   const numeroSoporte = devConfig?.whatsappSoporte || '573001234567';
   const mensaje = `Hola, necesito ayuda para activar la cuenta de ${usuario?.cuentaNombre || 'mi barbería'}.`;
   const urlWhatsapp = `https://wa.me/${numeroSoporte}?text=${encodeURIComponent(mensaje)}`;
@@ -1799,6 +1806,8 @@ function VistaCuentaBloqueada({ usuario, suscripcionVencida, devConfig, develope
           targetKind={renewalTarget.targetKind}
           developerConfig={developerConfig}
           onRedeem={onRedeemSubscription}
+          subscriptionExpiresAt={subscriptionExpiresAt}
+          currentTime={currentTime}
           visible={guideRole === 'admin' || guideRole === 'independent'}
         />
       )}
@@ -2566,6 +2575,8 @@ function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onE
             targetKind={renewalTarget.targetKind}
             developerConfig={platformDeveloperConfig}
             onRedeem={onRedeemSubscription}
+            subscriptionExpiresAt={barberoActual?.subscription_expires_at}
+            currentTime={currentTime}
             visible={activeRole === 'admin' || activeRole === 'barbero_independiente'}
           />
         )}
@@ -2732,6 +2743,8 @@ function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onE
           targetKind={renewalTarget.targetKind}
           developerConfig={platformDeveloperConfig}
           onRedeem={onRedeemSubscription}
+          subscriptionExpiresAt={barberoActual?.subscription_expires_at}
+          currentTime={currentTime}
           visible={activeRole === 'admin' || activeRole === 'barbero_independiente'}
         />
       )}
@@ -2948,7 +2961,7 @@ function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onE
   );
 }
 
-function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependientes, perfilesIndependientes, citas, onCrearCita, onActualizarCita, onEliminarCita, onCerrarSesion, devConfig, platformDeveloperConfig, onRedeemSubscription, activeRole, isDeveloperView, uiMode = 'full', showPlanInfo = false, onSaveProfileFields, onAppointmentReceived }) {
+function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependientes, perfilesIndependientes, citas, onCrearCita, onActualizarCita, onEliminarCita, onCerrarSesion, devConfig, platformDeveloperConfig, onRedeemSubscription, currentTime = Date.now(), activeRole, isDeveloperView, uiMode = 'full', showPlanInfo = false, onSaveProfileFields, onAppointmentReceived }) {
   const [servicioNombre, setServicioNombre] = useState('');
   const [servicioPrecio, setServicioPrecio] = useState('');
   const [servicioDuracion, setServicioDuracion] = useState('30 min');
@@ -3263,6 +3276,8 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
           targetKind="booking_entity"
           developerConfig={platformDeveloperConfig}
           onRedeem={onRedeemSubscription}
+          subscriptionExpiresAt={perfilIndependiente?.subscription_expires_at}
+          currentTime={currentTime}
         />
       )}
       {uiMode !== 'basic' && supabaseConfigured && !isDeveloperView && (
@@ -3734,6 +3749,8 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, o
           targetKind="tenant"
           developerConfig={platformDeveloperConfig}
           onRedeem={onRedeemSubscription}
+          subscriptionExpiresAt={tenantActivo?.subscription_expires_at}
+          currentTime={currentTime}
         />
       </div>
     );
@@ -4190,6 +4207,8 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, o
           targetKind="tenant"
           developerConfig={platformDeveloperConfig}
           onRedeem={onRedeemSubscription}
+          subscriptionExpiresAt={tenantActivo?.subscription_expires_at}
+          currentTime={currentTime}
         />
       )}
       {showPlanInfo && (

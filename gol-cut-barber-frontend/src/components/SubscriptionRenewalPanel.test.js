@@ -20,9 +20,12 @@ test('shows payment details, copies them and displays the PIN duration returned 
         payment_method_label: 'Nequi',
         payment_account_number: '3001234567',
         payment_breb_key: 'correo@bre-b',
-        payment_account_holder: 'Titular Demo'
+        payment_account_holder: 'Titular Demo',
+        grace_days: 3
       }}
       onRedeem={onRedeem}
+      subscriptionExpiresAt="2026-12-03T12:00:00.000Z"
+      currentTime="2026-12-01T12:00:00.000Z"
     />
   );
 
@@ -47,8 +50,10 @@ test('blocks redemption and shows an institutional notice in developer safe mode
     <SubscriptionRenewalPanel
       targetId="entity-1"
       targetKind="booking_entity"
-      developerConfig={{ dev_safe_mode_triggered: true }}
+      developerConfig={{ dev_safe_mode_triggered: true, grace_days: 7 }}
       onRedeem={onRedeem}
+      subscriptionExpiresAt="2026-11-26T12:00:00.000Z"
+      currentTime="2026-12-01T12:00:00.000Z"
     />
   );
 
@@ -56,6 +61,28 @@ test('blocks redemption and shows an institutional notice in developer safe mode
   expect(screen.getByLabelText('PIN de activación de suscripción')).toBeDisabled();
   expect(screen.getByRole('button', { name: 'Canjear PIN' })).toBeDisabled();
   expect(onRedeem).not.toHaveBeenCalled();
+});
+
+test('asks for confirmation before opening early-renewal details', () => {
+  const confirmSpy = jest.spyOn(window, 'confirm').mockReturnValue(true);
+  render(
+    <SubscriptionRenewalPanel
+      targetId="shop-2"
+      targetKind="tenant"
+      developerConfig={{ payment_account_number: '3005556677' }}
+      onRedeem={jest.fn()}
+      subscriptionExpiresAt="2027-01-30T12:00:00.000Z"
+      currentTime="2026-12-01T12:00:00.000Z"
+    />
+  );
+
+  expect(screen.queryByText('3005556677')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Renovar por adelantado' }));
+
+  expect(confirmSpy).toHaveBeenCalled();
+  expect(screen.getByText('3005556677')).toBeInTheDocument();
+  expect(screen.getByLabelText('PIN de activación de suscripción')).toBeInTheDocument();
+  confirmSpy.mockRestore();
 });
 
 test('does not render when the current role is not permitted to renew', () => {
