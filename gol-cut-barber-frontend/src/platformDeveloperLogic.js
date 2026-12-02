@@ -28,13 +28,13 @@ const updateDeveloperConfig = async (supabase, config, changes) => {
 
 export const updateDeveloperConfigFields = updateDeveloperConfig;
 
-export const loadActivationCodeRevenue = async (supabase) => {
+const loadUsedActivationCodes = async (supabase, fields) => {
   const pageSize = 1000;
   const codes = [];
   for (let offset = 0; ; offset += pageSize) {
     const { data, error } = await supabase
       .from('activation_codes')
-      .select('plan_type,price_cop')
+      .select(fields)
       .eq('status', 'used')
       .range(offset, offset + pageSize - 1);
     if (error) throw error;
@@ -43,13 +43,60 @@ export const loadActivationCodeRevenue = async (supabase) => {
     if (page.length < pageSize) break;
   }
 
-  const totals = codes.reduce((result, code) => {
-    const amount = Number(code.price_cop) || 0;
-    if (code.plan_type === 'independent') result.independent += amount;
-    if (code.plan_type === 'shop') result.shop += amount;
-    return result;
-  }, { independent: 0, shop: 0 });
+  return codes;
+};
+
+const sumActivationCodeRevenue = (codes) => codes.reduce((result, code) => {
+  const amount = Number(code.price_cop) || 0;
+  if (code.plan_type === 'independent') result.independent += amount;
+  if (code.plan_type === 'shop') result.shop += amount;
+  return result;
+}, { independent: 0, shop: 0 });
+
+export const loadActivationCodeRevenue = async (supabase) => {
+  const codes = await loadUsedActivationCodes(supabase, 'plan_type,price_cop');
+  const totals = sumActivationCodeRevenue(codes);
   return { ...totals, total: totals.independent + totals.shop };
+};
+
+export const loadActivationCodeFinancials = async (supabase, now = new Date()) => {
+  const codes = await loadUsedActivationCodes(supabase, 'plan_type,price_cop,used_at');
+  const totals = sumActivationCodeRevenue(codes);
+  const currentTime = timestamp(now);
+  if (currentTime === null) throw new Error('La fecha actual para el resumen de ingresos no es válida.');
+
+  const currentDate = new Date(currentTime);
+  const dayStart = new Date(currentDate.getFullYear(), currentDate.getMonth(), currentDate.getDate()).getTime();
+  const yesterdayStart = new Date(currentDate.getFullYear(), currentDate.getMonth(), currentDate.getDate() - 1).getTime();
+  const tomorrowStart = new Date(currentDate.getFullYear(), currentDate.getMonth(), currentDate.getDate() + 1).getTime();
+  const currentMonthStart = new Date(currentDate.getFullYear(), currentDate.getMonth(), 1).getTime();
+  const previousMonthStart = new Date(currentDate.getFullYear(), currentDate.getMonth() - 1, 1).getTime();
+  const nextMonthStart = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 1).getTime();
+  const currentYearStart = new Date(currentDate.getFullYear(), 0, 1).getTime();
+  const previousYearStart = new Date(currentDate.getFullYear() - 1, 0, 1).getTime();
+  const nextYearStart = new Date(currentDate.getFullYear() + 1, 0, 1).getTime();
+  const periods = {
+    today: 0,
+    yesterday: 0,
+    currentMonth: 0,
+    previousMonth: 0,
+    currentYear: 0,
+    previousYear: 0
+  };
+
+  codes.forEach(code => {
+    const usedAt = timestamp(code.used_at);
+    if (usedAt === null) return;
+    const amount = Number(code.price_cop) || 0;
+    if (usedAt >= dayStart && usedAt < tomorrowStart) periods.today += amount;
+    if (usedAt >= yesterdayStart && usedAt < dayStart) periods.yesterday += amount;
+    if (usedAt >= currentMonthStart && usedAt < nextMonthStart) periods.currentMonth += amount;
+    if (usedAt >= previousMonthStart && usedAt < currentMonthStart) periods.previousMonth += amount;
+    if (usedAt >= currentYearStart && usedAt < nextYearStart) periods.currentYear += amount;
+    if (usedAt >= previousYearStart && usedAt < currentYearStart) periods.previousYear += amount;
+  });
+
+  return { ...totals, total: totals.independent + totals.shop, periods };
 };
 
 const createActivationPin = () => {
@@ -203,7 +250,7 @@ const writeAuditLog = async (supabase, { tenantId, actor, actionType, details })
 const releaseActivationCode = async (supabase, codeId, actorId) => {
   const { error } = await supabase
     .from('activation_codes')
-    .update({ status: 'available', redeemed_by: null, redeemed_at: null })
+    .update({ status: 'available', redeemed_by: null, redeemed_at: null, used_at: null })
     .eq('id', codeId)
     .eq('status', 'used')
     .eq('redeemed_by', actorId);
@@ -250,9 +297,10 @@ export const redeemActivationCode = async (
   const parsedExpiry = timestamp(previousExpiry);
   const startAt = parsedExpiry !== null && parsedExpiry > currentTime ? parsedExpiry : currentTime;
   const nextExpiry = new Date(startAt + days * DAY_MS).toISOString();
+  const usedAt = new Date(currentTime).toISOString();
   const { data: usedCode, error: redeemError } = await supabase
     .from('activation_codes')
-    .update({ status: 'used', redeemed_by: actor.id, redeemed_at: new Date(currentTime).toISOString() })
+    .update({ status: 'used', redeemed_by: actor.id, redeemed_at: usedAt, used_at: usedAt })
     .eq('id', activationCode.id)
     .eq('status', 'available')
     .select('*')

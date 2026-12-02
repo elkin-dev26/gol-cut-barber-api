@@ -16,7 +16,7 @@ import {
   createActivationCode,
   evaluateAutoSubscriptionLock,
   isDeveloperAccount,
-  loadActivationCodeRevenue,
+  loadActivationCodeFinancials,
   loadDeveloperConfig,
   redeemActivationCode,
   updateDeveloperConfigFields
@@ -4768,7 +4768,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     }
     let active = true;
     setActivationRevenueLoading(true);
-    loadActivationCodeRevenue(supabase)
+    loadActivationCodeFinancials(supabase)
       .then(revenue => {
         if (active) {
           setActivationRevenue(revenue);
@@ -4869,9 +4869,25 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
   const [generatedPin, setGeneratedPin] = useState('');
   const [activationPinSaving, setActivationPinSaving] = useState(false);
   const [activationPinError, setActivationPinError] = useState('');
-  const [activationRevenue, setActivationRevenue] = useState({ independent: 0, shop: 0, total: 0 });
+  const [activationRevenue, setActivationRevenue] = useState({
+    independent: 0,
+    shop: 0,
+    total: 0,
+    periods: { today: 0, yesterday: 0, currentMonth: 0, previousMonth: 0, currentYear: 0, previousYear: 0 }
+  });
   const [activationRevenueLoading, setActivationRevenueLoading] = useState(false);
   const [activationRevenueError, setActivationRevenueError] = useState('');
+  const activationRevenuePeriods = activationRevenue.periods || {};
+  const formatRevenueCop = amount => new Intl.NumberFormat('es-CO', {
+    style: 'currency',
+    currency: 'COP',
+    maximumFractionDigits: 0
+  }).format(amount || 0);
+  const formatRevenueVariation = (current, previous) => {
+    if (previous === 0) return current === 0 ? '0,0 %' : 'Sin base anterior';
+    const variation = ((current - previous) / previous) * 100;
+    return `${variation > 0 ? '+' : ''}${variation.toFixed(1)} %`;
+  };
 
   useEffect(() => {
     if (!supabaseConfigured) {
@@ -6491,7 +6507,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       });
       setGeneratedPin(code.code);
       setActivationPriceCop('');
-      const revenue = await loadActivationCodeRevenue(supabase);
+      const revenue = await loadActivationCodeFinancials(supabase);
       setActivationRevenue(revenue);
       setActivationRevenueError('');
     } catch (error) {
@@ -6509,7 +6525,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     setActivationRevenueLoading(true);
     setActivationRevenueError('');
     try {
-      setActivationRevenue(await loadActivationCodeRevenue(supabase));
+      setActivationRevenue(await loadActivationCodeFinancials(supabase));
     } catch (error) {
       setActivationRevenueError(error.message || 'No se pudieron cargar los ingresos de PIN.');
     } finally {
@@ -6620,6 +6636,38 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
               <strong style={{ display: 'block', marginTop: '4px', color: '#fbbf24', fontSize: '16px' }}>{new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(amount)}</strong>
             </div>
           ))}
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(185px, 1fr))', gap: '8px', marginTop: '8px' }}>
+          <div style={{ backgroundColor: '#020617', border: '1px solid #334155', borderRadius: '7px', padding: '9px' }}>
+            <span style={{ color: '#cbd5e1', fontSize: '10px' }}>Hoy vs. ayer</span>
+            <p style={{ margin: '5px 0 0', color: '#fbbf24', fontSize: '12px', fontWeight: 'bold' }}>
+              Hoy: {formatRevenueCop(activationRevenuePeriods.today)}
+            </p>
+            <p style={{ margin: '3px 0 0', color: '#94a3b8', fontSize: '10px' }}>
+              Ayer: {formatRevenueCop(activationRevenuePeriods.yesterday)}
+            </p>
+          </div>
+          <div style={{ backgroundColor: '#020617', border: '1px solid #334155', borderRadius: '7px', padding: '9px' }}>
+            <span style={{ color: '#cbd5e1', fontSize: '10px' }}>Mes actual vs. anterior</span>
+            <p style={{ margin: '5px 0 0', color: '#fbbf24', fontSize: '12px', fontWeight: 'bold' }}>
+              Actual: {formatRevenueCop(activationRevenuePeriods.currentMonth)}
+            </p>
+            <p style={{ margin: '3px 0 0', color: '#94a3b8', fontSize: '10px' }}>
+              Anterior: {formatRevenueCop(activationRevenuePeriods.previousMonth)}
+            </p>
+            <p style={{ margin: '3px 0 0', color: '#fde68a', fontSize: '10px' }}>
+              Variación: {formatRevenueVariation(activationRevenuePeriods.currentMonth || 0, activationRevenuePeriods.previousMonth || 0)}
+            </p>
+          </div>
+          <div style={{ backgroundColor: '#020617', border: '1px solid #334155', borderRadius: '7px', padding: '9px' }}>
+            <span style={{ color: '#cbd5e1', fontSize: '10px' }}>Año actual vs. anterior</span>
+            <p style={{ margin: '5px 0 0', color: '#fbbf24', fontSize: '12px', fontWeight: 'bold' }}>
+              Actual: {formatRevenueCop(activationRevenuePeriods.currentYear)}
+            </p>
+            <p style={{ margin: '3px 0 0', color: '#94a3b8', fontSize: '10px' }}>
+              Anterior: {formatRevenueCop(activationRevenuePeriods.previousYear)}
+            </p>
+          </div>
         </div>
         {activationRevenueLoading && <p style={{ color: '#94a3b8', fontSize: '10px' }}>Actualizando movimientos…</p>}
         {activationRevenueError && <p role="alert" style={{ color: '#fca5a5', fontSize: '11px' }}>{activationRevenueError}</p>}

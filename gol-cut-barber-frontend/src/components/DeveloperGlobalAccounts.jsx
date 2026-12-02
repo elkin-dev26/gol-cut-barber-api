@@ -19,6 +19,17 @@ const monthKeyFor = (timestamp) => {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
 };
 
+const localDateKey = (date) => (
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+);
+
+const weekRangeFor = (timestamp) => {
+  const date = new Date(timestamp);
+  const start = new Date(date.getFullYear(), date.getMonth(), date.getDate() - ((date.getDay() + 6) % 7));
+  const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 7);
+  return [localDateKey(start), localDateKey(end)];
+};
+
 const accountExpiry = (account) => {
   if (account?.isIndefinite) return null;
   if (account?.expiresAt) {
@@ -98,19 +109,38 @@ export default function DeveloperGlobalAccounts({
   const [selectedSaasPlans, setSelectedSaasPlans] = useState({});
   const [membershipOverrides, setMembershipOverrides] = useState({});
   const [selectedAccount, setSelectedAccount] = useState(null);
+  const [annualIncreasePercent, setAnnualIncreasePercent] = useState('0');
 
   const accounts = useMemo(() => {
     const now = currentTime;
     const monthKey = monthKeyFor(now);
+    const [weekStartKey, weekEndKey] = weekRangeFor(now);
     const independentIds = new Set(independentProfiles.map(profile => profile.id));
+    const getStats = (matchesAccount) => {
+      const month = summarizeMonth(appointments, appointment => (
+        matchesAccount(appointment)
+        && String(appointment.fecha || '').slice(0, 7) === monthKey
+      ));
+      const week = summarizeMonth(appointments, appointment => {
+        const dateKey = String(appointment.fecha || '').slice(0, 10);
+        return matchesAccount(appointment) && dateKey >= weekStartKey && dateKey < weekEndKey;
+      });
+      return { ...month, weeklyIncome: week.income };
+    };
+    const monthlySubscriptionFor = (source, targetRole) => {
+      const configuredPrice = Number(source.priceCop ?? source.price_cop);
+      if (Number.isFinite(configuredPrice) && configuredPrice > 0) return configuredPrice;
+      const planId = source.saasPlanId || source.saas_plan_id;
+      const plan = saasPlans.find(item => (
+        String(item.id) === String(planId)
+        && item.target_role === targetRole
+      ));
+      return Number(plan?.price_cop) || 0;
+    };
     const venueRows = tenants
       .filter(tenant => !independentIds.has(tenant.id))
       .map(tenant => {
-        const stats = summarizeMonth(
-          appointments,
-          appointment => appointment.establecimientoId === tenant.id
-            && String(appointment.fecha || '').slice(0, 7) === monthKey
-        );
+        const stats = getStats(appointment => appointment.establecimientoId === tenant.id);
         return {
           key: `tenant:${tenant.id}`,
           kind: 'tenant',
@@ -126,17 +156,14 @@ export default function DeveloperGlobalAccounts({
           isIndefinite: tenant.isIndefinite,
           lastActiveAt: tenant.lastActiveAt,
           createdAt: tenant.createdAt,
+          monthlySubscription: monthlySubscriptionFor(tenant, 'barbershop'),
           stats
         };
       });
 
     const barberRows = barbers.map(barber => {
       const location = tenants.find(tenant => tenant.id === barber.sedeId);
-      const stats = summarizeMonth(
-        appointments,
-        appointment => appointment.bookingEntityId === barber.id
-          && String(appointment.fecha || '').slice(0, 7) === monthKey
-      );
+      const stats = getStats(appointment => appointment.bookingEntityId === barber.id);
       return {
         key: `barber:${barber.id}`,
         kind: 'barber',
@@ -159,11 +186,7 @@ export default function DeveloperGlobalAccounts({
 
     const independentRows = independentProfiles.map(profile => {
       const location = tenants.find(tenant => tenant.id === (profile.sedeId || profile.id));
-      const stats = summarizeMonth(
-        appointments,
-        appointment => appointment.bookingEntityId === profile.id
-          && String(appointment.fecha || '').slice(0, 7) === monthKey
-      );
+      const stats = getStats(appointment => appointment.bookingEntityId === profile.id);
       const expiry = accountExpiry(profile);
       return {
         key: `independent:${profile.id}`,
@@ -180,12 +203,13 @@ export default function DeveloperGlobalAccounts({
         isIndefinite: profile.isIndefinite,
         lastActiveAt: profile.lastActiveAt,
         createdAt: profile.createdAt,
+        monthlySubscription: monthlySubscriptionFor(profile, 'independent'),
         stats
       };
     });
 
     return [...venueRows, ...barberRows, ...independentRows];
-  }, [tenants, barbers, independentProfiles, appointments, currentTime]);
+  }, [tenants, barbers, independentProfiles, appointments, currentTime, saasPlans]);
 
   const normalizedFilter = filter.trim().toLocaleLowerCase('es');
   const visibleAccounts = accounts.filter(account => (
@@ -194,6 +218,16 @@ export default function DeveloperGlobalAccounts({
       .some(value => String(value || '').toLocaleLowerCase('es').includes(normalizedFilter))
   ));
   const inactiveAccounts = accounts.filter(account => isInactive(account.source, currentTime));
+  const analysisAccounts = accounts.filter(account => ['tenant', 'independent'].includes(account.kind));
+  const activePayingAccounts = analysisAccounts.filter(account => account.active && account.monthlySubscription > 0);
+  const currentMonthlySubscriptionRevenue = activePayingAccounts.reduce(
+    (total, account) => total + account.monthlySubscription,
+    0
+  );
+  const annualIncrease = Number(annualIncreasePercent);
+  const safeAnnualIncrease = Number.isFinite(annualIncrease) && annualIncrease >= 0 ? annualIncrease : 0;
+  const projectedMonthlySubscriptionRevenue = currentMonthlySubscriptionRevenue * (1 + safeAnnualIncrease / 100);
+  const projectedAnnualSubscriptionRevenue = projectedMonthlySubscriptionRevenue * 12;
 
   const confirmDelete = async (account) => {
     const scope = account.kind === 'barber'
@@ -467,6 +501,81 @@ export default function DeveloperGlobalAccounts({
             )}
           </tbody>
         </table>
+      </div>
+    </section>
+    <section aria-label="Análisis por sede y sugerencia de tarifa" style={{ backgroundColor: '#0f172a', border: '1px solid #a16207', padding: '16px', borderRadius: '12px', marginTop: '12px' }}>
+      <h3 style={{ margin: '0 0 5px', color: '#fbbf24', fontSize: '14px' }}>Análisis por sede y sugerencia de tarifa</h3>
+      <p style={{ margin: '0 0 10px', color: '#94a3b8', fontSize: '10px' }}>
+        Ingresos operativos calculados con citas completadas. La sugerencia considera alta facturación si el mes supera 20× la tarifa o la semana supera 5×.
+      </p>
+      <div style={{ overflowX: 'auto' }}>
+        <table style={{ width: '100%', minWidth: '850px', borderCollapse: 'collapse', fontSize: '10px', textAlign: 'left' }}>
+          <thead>
+            <tr style={{ color: '#cbd5e1', borderBottom: '1px solid #475569' }}>
+              {['Sede / perfil independiente', 'Facturación semanal', 'Facturación mensual', 'Suscripción mensual', 'Sobre facturación mensual', 'Sugerencia'].map(label => (
+                <th key={label} scope="col" style={{ padding: '8px 7px' }}>{label}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {analysisAccounts.map(account => {
+              const weeklyIncome = account.stats.weeklyIncome || 0;
+              const monthlyIncome = account.stats.income || 0;
+              const monthlySubscription = account.monthlySubscription || 0;
+              const subscriptionShare = monthlyIncome > 0
+                ? (monthlySubscription / monthlyIncome) * 100
+                : null;
+              const considerAdjustment = monthlySubscription > 0
+                && (monthlyIncome >= monthlySubscription * 20 || weeklyIncome >= monthlySubscription * 5);
+              return (
+                <tr key={account.key} style={{ color: '#e2e8f0', borderBottom: '1px solid #1e293b' }}>
+                  <td style={{ padding: '8px 7px' }}>
+                    <strong>{account.name}</strong>
+                    <span style={{ display: 'block', marginTop: '2px', color: '#94a3b8' }}>
+                      {account.kind === 'tenant' ? 'Barbería administrada' : 'Barbero independiente'}
+                    </span>
+                  </td>
+                  <td style={{ padding: '8px 7px', whiteSpace: 'nowrap' }}>{currencyFormatter.format(weeklyIncome)}</td>
+                  <td style={{ padding: '8px 7px', whiteSpace: 'nowrap' }}>{currencyFormatter.format(monthlyIncome)}</td>
+                  <td style={{ padding: '8px 7px', whiteSpace: 'nowrap' }}>{currencyFormatter.format(monthlySubscription)}</td>
+                  <td style={{ padding: '8px 7px' }}>{subscriptionShare === null ? '—' : `${subscriptionShare.toFixed(1)} %`}</td>
+                  <td style={{ padding: '8px 7px', color: considerAdjustment ? '#fbbf24' : '#86efac', fontWeight: 'bold' }}>
+                    {considerAdjustment ? 'Considerar ajuste / subir plan' : 'Mantener tarifa'}
+                  </td>
+                </tr>
+              );
+            })}
+            {!analysisAccounts.length && (
+              <tr>
+                <td colSpan="6" style={{ padding: '12px 7px', color: '#94a3b8', textAlign: 'center' }}>
+                  No hay sedes o perfiles independientes para analizar.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'end', gap: '10px', marginTop: '12px', padding: '10px', backgroundColor: '#020617', border: '1px solid #334155', borderRadius: '7px' }}>
+        <label style={{ color: '#cbd5e1', fontSize: '10px' }}>
+          Incremento anual simulado (%)
+          <input
+            type="number"
+            min="0"
+            step="0.1"
+            value={annualIncreasePercent}
+            onChange={event => setAnnualIncreasePercent(event.target.value)}
+            aria-label="Incremento anual simulado en porcentaje"
+            style={{ display: 'block', width: '130px', boxSizing: 'border-box', marginTop: '4px', backgroundColor: '#0f172a', color: '#fff', border: '1px solid #475569', padding: '7px', borderRadius: '5px' }}
+          />
+        </label>
+        <span style={{ color: '#94a3b8', fontSize: '10px' }}>
+          Base actual (cuentas activas): <strong style={{ color: '#e2e8f0' }}>{currencyFormatter.format(currentMonthlySubscriptionRevenue)} / mes</strong>
+        </span>
+        <span style={{ color: '#fbbf24', fontSize: '10px' }}>
+          Proyección próximo año: <strong>{currencyFormatter.format(projectedMonthlySubscriptionRevenue)} / mes</strong>
+          {' · '}
+          <strong>{currencyFormatter.format(projectedAnnualSubscriptionRevenue)} / año</strong>
+        </span>
       </div>
     </section>
     {selectedAccount && (
