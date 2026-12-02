@@ -83,6 +83,15 @@ const isInactive = (account, now) => {
   const timestamp = lastActiveAt ? new Date(lastActiveAt).getTime() : NaN;
   return Number.isFinite(timestamp) && now - timestamp >= 30 * DAY_MS;
 };
+const withResolvedUserId = (account) => ({
+  ...account,
+  authUserId: account?.authUserId
+    || account?.user_id
+    || account?.userId
+    || account?.profile_id
+    || account?.profileId
+    || null
+});
 
 export default function DeveloperGlobalAccounts({
   tenants,
@@ -140,17 +149,18 @@ export default function DeveloperGlobalAccounts({
     const venueRows = tenants
       .filter(tenant => !independentIds.has(tenant.id))
       .map(tenant => {
+        const source = withResolvedUserId(tenant);
         const stats = getStats(appointment => appointment.establecimientoId === tenant.id);
         return {
           key: `tenant:${tenant.id}`,
           kind: 'tenant',
           id: tenant.id,
           tenantId: tenant.id,
-          userId: tenant.authUserId,
+          userId: source.authUserId,
           name: tenant.nombreBarberia || tenant.id,
           role: 'Administrador de barbería',
           location: tenant.nombreBarberia || tenant.id,
-          source: tenant,
+          source,
           active: isTenantActive(tenant, now),
           expiry: accountExpiry(tenant),
           isIndefinite: tenant.isIndefinite,
@@ -162,6 +172,7 @@ export default function DeveloperGlobalAccounts({
       });
 
     const barberRows = barbers.map(barber => {
+      const source = withResolvedUserId(barber);
       const location = tenants.find(tenant => tenant.id === barber.sedeId);
       const stats = getStats(appointment => appointment.bookingEntityId === barber.id);
       return {
@@ -169,11 +180,11 @@ export default function DeveloperGlobalAccounts({
         kind: 'barber',
         id: barber.id,
         tenantId: barber.sedeId,
-        userId: barber.authUserId,
+        userId: source.authUserId,
         name: barber.nombre || barber.propietario || barber.username || barber.id,
         role: 'Barbero',
         location: location?.nombreBarberia || barber.sedeId || 'Sin sede',
-        source: barber,
+        source,
         tenant: location,
         active: isTenantActive(location, now) && isEntityActive(barber, now),
         expiry: accountExpiry(barber),
@@ -185,6 +196,7 @@ export default function DeveloperGlobalAccounts({
     });
 
     const independentRows = independentProfiles.map(profile => {
+      const source = withResolvedUserId(profile);
       const location = tenants.find(tenant => tenant.id === (profile.sedeId || profile.id));
       const stats = getStats(appointment => appointment.bookingEntityId === profile.id);
       const expiry = accountExpiry(profile);
@@ -193,11 +205,11 @@ export default function DeveloperGlobalAccounts({
         kind: 'independent',
         id: profile.id,
         tenantId: profile.sedeId || profile.id,
-        userId: profile.authUserId,
+        userId: source.authUserId,
         name: profile.nombreBarberia || profile.nombre || profile.id,
         role: 'Barbero independiente',
         location: profile.nombreBarberia || location?.nombreBarberia || profile.id,
-        source: profile,
+        source,
         active: isTenantActive(location || profile, now) && isEntityActive(profile, now),
         expiry,
         isIndefinite: profile.isIndefinite,

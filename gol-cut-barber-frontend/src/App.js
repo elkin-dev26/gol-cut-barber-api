@@ -45,6 +45,37 @@ const saveProfileOverride = (profileId, patch) => {
   }));
 };
 
+const resolveSupabaseProfileId = async (profile) => {
+  const knownProfileId = profile?.authUserId
+    || profile?.user_id
+    || profile?.userId
+    || profile?.profile_id
+    || profile?.profileId;
+  if (knownProfileId) return knownProfileId;
+
+  const entityId = profile?.entityId || profile?.entity_id || profile?.id;
+  const username = profile?.profileUsername || profile?.username || profile?.user_name;
+  const email = profile?.email || profile?.authEmail;
+  const lookups = [];
+  if (profile?.id) lookups.push({ id: profile.id });
+  if (entityId && username) lookups.push({ entity_id: entityId, username });
+  if (entityId && email) lookups.push({ entity_id: entityId, email });
+  if (entityId && !username && !email) lookups.push({ entity_id: entityId });
+  if (!entityId && username) lookups.push({ username });
+  if (!entityId && email) lookups.push({ email });
+
+  for (const filters of lookups) {
+    let query = supabase.from('user_profiles').select('id').limit(1);
+    Object.entries(filters).forEach(([column, value]) => {
+      query = query.eq(column, value);
+    });
+    const { data, error } = await query.maybeSingle();
+    if (error && !['42703', 'PGRST204'].includes(error.code)) throw error;
+    if (!error && data?.id) return data.id;
+  }
+  return null;
+};
+
 const readSelfManagementTimer = (profileId) => {
   const saved = readProfileOverrides()[profileId]?.barber_self_management;
   return {
@@ -787,22 +818,35 @@ export default function App() {
   }, []);
 
   const persistUserProfileFields = useCallback(async (profile, fields) => {
+    let profileId = profile?.authUserId
+      || profile?.user_id
+      || profile?.userId
+      || profile?.profile_id
+      || profile?.profileId;
+    let remoteError = null;
+    if (supabaseConfigured && !profileId) {
+      try {
+        profileId = await resolveSupabaseProfileId(profile);
+      } catch (error) {
+        remoteError = error;
+      }
+    }
+
     let localError = null;
     try {
-      saveProfileOverride(profile?.authUserId || profile?.id, fields);
+      saveProfileOverride(profileId || profile?.id, fields);
     } catch (error) {
       localError = error;
     }
 
-    let remoteError = null;
     if (supabaseConfigured) {
-      if (!profile?.authUserId) {
-        remoteError = new Error('No se encontró el identificador de Supabase del perfil.');
-      } else {
+      if (!profileId && !remoteError) {
+        remoteError = new Error('No se encontró el perfil de Supabase por id, entidad, usuario o correo.');
+      } else if (profileId && !remoteError) {
         const { data, error } = await supabase
           .from('user_profiles')
           .update(fields)
-          .eq('id', profile.authUserId)
+          .eq('id', profileId)
           .select('id')
           .maybeSingle();
         if (error) remoteError = error;
@@ -826,8 +870,21 @@ export default function App() {
       ...mapped,
       [clientFields[key] || key]: value
     }), {});
+    if (profileId) mappedFields.authUserId = profileId;
+    const profileIds = new Set([
+      profileId,
+      profile?.authUserId,
+      profile?.user_id,
+      profile?.userId,
+      profile?.profile_id,
+      profile?.profileId
+    ].filter(Boolean));
     const matchesProfile = account => (
-      account.authUserId === profile?.authUserId
+      profileIds.has(account.authUserId)
+      || profileIds.has(account.user_id)
+      || profileIds.has(account.userId)
+      || profileIds.has(account.profile_id)
+      || profileIds.has(account.profileId)
       || account.id === profile?.id
     );
     setBarberos(current => current.map(account => matchesProfile(account) ? { ...account, ...mappedFields } : account));
@@ -1079,6 +1136,8 @@ export default function App() {
       return {
         id: entity.id,
         entityId: entity.id,
+        profile_id: staff?.id,
+        profileUsername: staff?.username,
         username: staff?.username || staff?.display_name || entity.name,
         nombre: entity.name,
         propietario: staff?.display_name || entity.name,
@@ -1103,7 +1162,7 @@ export default function App() {
         membershipPlanName: staff?.saas_plan_name || entity.saas_plan_name || '',
         estadoLicencia: entityTenant?.license_status === 'active' ? 'Activa' : 'Pausada',
         bloqueadoDesarrollador: Boolean(entityTenant?.developer_blocked),
-        authUserId: entity.user_id,
+        authUserId: entity.user_id || staff?.id,
         accessDisabled: Boolean(staff?.disabled_at),
         expiresAt: entity.expires_at,
         subscription_expires_at: entity.subscription_expires_at,
@@ -1117,7 +1176,7 @@ export default function App() {
           || null,
         createdAt: staff?.created_at || entity.created_at,
         passwordChangedAt: staff?.password_changed_at || entity.password_changed_at || staff?.created_at || null,
-        email: staff?.id === profile.id ? session.user.email || '' : '',
+        email: staff?.id === profile.id ? session.user.email || '' : staff?.email || '',
         isLocked: entity.access_blocked
           || cicloDePagoVencido({
             expiresAt: entity.expires_at,
@@ -1582,6 +1641,7 @@ export default function App() {
             tenantPrincipal={tenantPrincipal}
             setTenants={setTenants}
             tenants={tenants}
+            onSaveProfileFields={persistUserProfileFields}
             agendaPausadaSede={(tenantActualParaAdmin?.bookingBlackouts || []).some(blackout => (
               blackout.date === fechaLocalIso() && blackout.shift === 'Día completo'
             ))}
@@ -2771,7 +2831,7 @@ function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onE
         ) : !selfManagementData.introSeen ? (
           <section style={{ backgroundColor: '#0f172a', border: '1px solid #3b82f6', borderRadius: '10px', padding: '14px' }}>
             <h3 style={{ margin: '0 0 6px', color: '#93c5fd', fontSize: '13px' }}>Tu espacio de autogestión</h3>
-            <p style={{ margin: '0 0 10px', color: '#cbd5e1', fontSize: '11px' }}>Este espacio sirve para llevar el control de lo que gastas y de lo que te queda limpio al día. No modifica el bloqueo operativo ni el cobro de silla de tu administrador.</p>
+            <p style={{ margin: '0 0 10px', color: '#cbd5e1', fontSize: '11px' }}>Este espacio sirve para llevar el control de lo que gastas y de lo que te queda limpio al día. Tus compras quedan en tu perfil individual, separadas de la caja de la barbería; no modifica el bloqueo operativo ni el cobro de silla.</p>
             <button type="button" onClick={() => saveSelfManagementData({ introSeen: true })} style={{ backgroundColor: '#2563eb', color: '#fff', border: 0, borderRadius: '5px', padding: '7px 10px', fontWeight: 'bold', cursor: 'pointer' }}>Entendido, continuar</button>
           </section>
         ) : (
@@ -2782,6 +2842,7 @@ function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onE
                 {selfManagementTimer.paused ? 'Temporizador pausado' : `Prueba: ${formatRemainingTime(selfManagementRemaining)}`}
               </span>
             </div>
+            <p style={{ margin: 0, color: '#94a3b8', fontSize: '10px' }}>Tus compras se guardan en tu perfil individual y no afectan la caja de la barbería.</p>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px' }}>
               <label style={{ color: '#cbd5e1', fontSize: '11px' }}>¿Pagas silla o puesto?
                 <select value={selfManagementData.paysChair || ''} onChange={event => saveSelfManagementData({ paysChair: event.target.value })} style={{ display: 'block', width: '100%', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '7px', borderRadius: '5px' }}>
@@ -3544,7 +3605,7 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
   );
 }
 
-function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, onEliminarCita, currentTime, barberos, setBarberos, productos, setProductos, servicios, setServicios, devConfig, platformDeveloperConfig, onRedeemSubscription, licenciaVencida, incentivos, setIncentivos, credencialesAdmin, setCredencialesAdmin, tenantPrincipal, setTenants, tenants, agendaPausadaSede, bookingBlackouts, setBookingBlackouts, chairFeeConfig, setChairFeeConfig, logo, onLogoChange, showPlanInfo = false, uiMode = 'full', membershipPlanName = '', membershipPriceCop = 0, membershipMaxBarbers = 4, membershipExpiresAt }) {
+function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, onEliminarCita, currentTime, barberos, setBarberos, productos, setProductos, servicios, setServicios, devConfig, platformDeveloperConfig, onRedeemSubscription, licenciaVencida, incentivos, setIncentivos, credencialesAdmin, setCredencialesAdmin, tenantPrincipal, setTenants, tenants, onSaveProfileFields, agendaPausadaSede, bookingBlackouts, setBookingBlackouts, chairFeeConfig, setChairFeeConfig, logo, onLogoChange, showPlanInfo = false, uiMode = 'full', membershipPlanName = '', membershipPriceCop = 0, membershipMaxBarbers = 4, membershipExpiresAt }) {
   const [tab, setTab] = useState('resumen');
   const isDeveloperView = usuario?.role === 'superadmin';
   const isBasicMode = uiMode === 'basic';
@@ -3552,6 +3613,8 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, o
   const [outsideHoursExpanded, setOutsideHoursExpanded] = useState(false);
   const [outsideHoursError, setOutsideHoursError] = useState('');
   const [outsideHoursSavingId, setOutsideHoursSavingId] = useState('');
+  const [selfManagementSavingId, setSelfManagementSavingId] = useState('');
+  const [selfManagementError, setSelfManagementError] = useState('');
   const [newBarberPlan, setNewBarberPlan] = useState(defaultSubscriptionPlan);
   const tenantActivo = tenantActualParaAdmin || tenantPrincipal;
   const maxBarbersForTenant = Number(tenantActivo?.maxBarbers) || 4;
@@ -4117,6 +4180,47 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, o
   const barberosDeEstaSede = barberos.filter(b => (
     b.sedeId === tenantActivo.id || (!b.sedeId && !supabaseConfigured)
   ));
+  const barberSelfManagementState = (barber) => (
+    barber.barberSelfManagement || readSelfManagementTimer(
+      barber.authUserId || barber.user_id || barber.userId || barber.profile_id || barber.profileId || barber.id
+    )
+  );
+  const activateBarberSelfManagement = async (barber) => {
+    const profileId = barber.authUserId
+      || barber.user_id
+      || barber.userId
+      || barber.profile_id
+      || barber.profileId
+      || barber.id;
+    if (!onSaveProfileFields) {
+      setSelfManagementError('No está disponible la persistencia del perfil.');
+      return;
+    }
+
+    const now = Number(currentTime) || Date.now();
+    const previous = barber.barberSelfManagement || readSelfManagementTimer(profileId);
+    const next = {
+      ...previous,
+      enabled: true,
+      hidden: false,
+      paused: false,
+      blocked: false,
+      startedAt: new Date(now).toISOString(),
+      expiresAt: new Date(now + SELF_MANAGEMENT_TRIAL_MS).toISOString(),
+      remainingMs: SELF_MANAGEMENT_TRIAL_MS
+    };
+
+    setSelfManagementSavingId(barber.id);
+    setSelfManagementError('');
+    try {
+      const result = await onSaveProfileFields(barber, { barber_self_management: next });
+      setSelfManagementError(result.warning || '');
+    } catch (error) {
+      setSelfManagementError(`No se pudo activar el espacio de autogestión: ${error.message}`);
+    } finally {
+      setSelfManagementSavingId('');
+    }
+  };
   const barberEntityIds = new Set(barberosDeEstaSede.map(barber => barber.id));
   const barberNames = new Set(barberosDeEstaSede.map(barber => (barber.nombre || '').trim().toLocaleLowerCase('es')));
   const citasDeEstaSede = citas.filter(appointment => {
@@ -4517,6 +4621,7 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, o
             <button type="submit" style={{ backgroundColor: '#f59e0b', color: '#020617', border: 'none', padding: '6px', borderRadius: '4px', fontWeight: 'bold', cursor: 'pointer', fontSize: '11px', gridColumn: '1 / -1' }}>Registrar Nuevo Barbero en {tenantActivo.nombreBarberia}</button>
           </form>
 
+          {selfManagementError && <p role="alert" style={{ margin: 0, color: '#fca5a5', fontSize: '11px' }}>{selfManagementError}</p>}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '12px' }}>
             {barberosDeEstaSede.map(b => (
               <div key={b.id} style={{ backgroundColor: '#0f172a', border: '1px solid rgba(245, 158, 11, 0.3)', padding: '12px', borderRadius: '10px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -4529,6 +4634,19 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, o
                     Estado Cuenta: {cicloDePagoVencido(b, currentTime) ? 'Suscripción vencida' : barberoAccesoAnulado(b) ? 'Anulado / bloqueado' : 'Activo'} · Suscripción: {etiquetaSuscripcion(b, currentTime)} · {inactivoPorDias(b, currentTime) ? 'Sin actividad ≥30 días' : 'Actividad reciente'}
                   </p>
                   {b.outOfHoursPaused && <p style={{ margin: '4px 0', color: '#fbbf24', fontSize: '10px' }}>Pausa por horario habitual activa; no afecta silla ni pagos.</p>}
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', borderTop: '1px solid #1e293b', paddingTop: '7px' }}>
+                  <span style={{ color: '#93c5fd', fontSize: '10px' }}>
+                    Espacio de autogestión e insumos: {barberSelfManagementState(b).enabled ? 'activado' : 'inactivo'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => activateBarberSelfManagement(b)}
+                    disabled={selfManagementSavingId === b.id}
+                    style={{ backgroundColor: '#1d4ed8', color: '#fff', border: 0, borderRadius: '5px', padding: '6px 9px', cursor: selfManagementSavingId === b.id ? 'wait' : 'pointer', fontSize: '10px', fontWeight: 'bold' }}
+                  >
+                    {selfManagementSavingId === b.id ? 'Guardando…' : 'Activar / renovar 30 días'}
+                  </button>
                 </div>
                  
                 <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
@@ -5352,7 +5470,12 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
   };
 
   const updateSelfManagementTimer = async (profile, action) => {
-    const profileId = profile?.authUserId || profile?.id;
+    const profileId = profile?.authUserId
+      || profile?.user_id
+      || profile?.userId
+      || profile?.profile_id
+      || profile?.profileId
+      || profile?.id;
     if (!profileId) {
       setSelfManagementControlsError('No se pudo identificar el perfil del barbero para configurar la autogestión.');
       return;
@@ -5409,7 +5532,9 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
   };
 
   const getSelfManagementState = (profile) => (
-    profile.barberSelfManagement || readSelfManagementTimer(profile.authUserId || profile.id)
+    profile.barberSelfManagement || readSelfManagementTimer(
+      profile.authUserId || profile.user_id || profile.userId || profile.profile_id || profile.profileId || profile.id
+    )
   );
 
   const handleSetIndependentWarning = async (profile, value) => {
@@ -7004,7 +7129,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
 
               <section style={{ borderTop: '1px solid #1e293b', paddingTop: '8px' }}>
                 <h4 style={{ color: '#93c5fd', fontSize: '11px', margin: '0 0 4px' }}>Autogestión de silla e insumos · controles de sede</h4>
-                <p style={{ color: '#94a3b8', fontSize: '9px', margin: '0 0 7px' }}>Este temporizador controla únicamente el espacio opcional del barbero y se guarda en este navegador; no altera pagos ni bloqueos de silla.</p>
+                <p style={{ color: '#94a3b8', fontSize: '9px', margin: '0 0 7px' }}>Este temporizador habilita únicamente el espacio opcional del barbero y se sincroniza con Supabase y este navegador; no altera pagos ni bloqueos de silla.</p>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
                   <button type="button" onClick={() => updateSiteSelfManagementTimers(t.id, 'activate')} style={{ backgroundColor: '#1d4ed8', color: '#fff', border: 0, borderRadius: '4px', padding: '5px 7px', cursor: 'pointer', fontSize: '9px' }}>Activar 30 días para la sede</button>
                   <button type="button" onClick={() => updateSiteSelfManagementTimers(t.id, 'hide')} style={{ backgroundColor: '#475569', color: '#fff', border: 0, borderRadius: '4px', padding: '5px 7px', cursor: 'pointer', fontSize: '9px' }}>Ocultar / mostrar por sede</button>
@@ -7177,7 +7302,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
 
       <div style={{ backgroundColor: '#0f172a', border: '1px solid rgba(245, 158, 11, 0.3)', padding: '14px', borderRadius: '10px' }}>
         <h3 style={{ margin: '0 0 10px 0', color: '#fbbf24', fontSize: '13px' }}>{supabaseConfigured ? 'Cuentas de barberos y control de acceso' : 'Control Desarrollador: Cuentas de Barberos de la Sede'}</h3>
-        <p style={{ color: '#94a3b8', fontSize: '9px', margin: '0 0 10px' }}>Los controles de autogestión usan una preferencia local de navegador independiente del estado operativo de silla y del bloqueo por pago.</p>
+        <p style={{ color: '#94a3b8', fontSize: '9px', margin: '0 0 10px' }}>Los controles de autogestión se guardan en Supabase y en este navegador, separados del estado operativo de silla y del bloqueo por pago.</p>
         {selfManagementControlsError && <p role="alert" style={{ color: '#fca5a5', fontSize: '10px' }}>{selfManagementControlsError}</p>}
         {independentWarningControlsError && <p role="alert" style={{ color: '#fca5a5', fontSize: '10px' }}>{independentWarningControlsError}</p>}
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '10px' }}>
