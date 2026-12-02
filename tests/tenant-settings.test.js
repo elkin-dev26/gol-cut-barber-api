@@ -8,10 +8,12 @@ process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-service-role-key';
 const handler = require('../api/tenants/[...path]');
 let requests;
 let callerRole;
+let adminBarberRecord;
 
 beforeEach(() => {
   requests = [];
   callerRole = 'admin';
+  adminBarberRecord = null;
   global.fetch = async (url, options = {}) => {
     requests.push({ url: String(url), options });
     if (String(url).endsWith('/auth/v1/user')) {
@@ -24,6 +26,7 @@ beforeEach(() => {
         text: async () => JSON.stringify([{
           id: 'user-1',
           role: callerRole,
+          display_name: 'Administrador',
           tenant_id: 'shop-1',
           entity_id: 'shop-1',
           disabled_at: null
@@ -40,6 +43,36 @@ beforeEach(() => {
           developer_blocked: false,
           is_indefinite: true
         }])
+      };
+    }
+    if (String(url).includes('/rest/v1/tenants?select=license_status,developer_blocked&id=')) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify([{ license_status: 'active', developer_blocked: false }])
+      };
+    }
+    if (String(url).includes('/rest/v1/booking_entities?select=id,tenant_id,entity_type,name,user_id,active,access_blocked,billing_cycle_days,billing_cycle_started_at')) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify(adminBarberRecord ? [adminBarberRecord] : [])
+      };
+    }
+    if (String(url).endsWith('/rest/v1/booking_entities') && options.method === 'POST') {
+      adminBarberRecord = JSON.parse(options.body);
+      return {
+        ok: true,
+        status: 201,
+        text: async () => JSON.stringify([adminBarberRecord])
+      };
+    }
+    if (String(url).includes('/rest/v1/booking_entities?id=eq.') && options.method === 'PATCH') {
+      adminBarberRecord = { ...adminBarberRecord, ...JSON.parse(options.body) };
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify([adminBarberRecord])
       };
     }
     if (String(url).includes('/rest/v1/booking_entities?select=id,tenant_id,entity_type,active,access_blocked')) {
@@ -200,4 +233,39 @@ test('admin cannot read another business settings', async () => {
 
   assert.equal(response.statusCode, 403);
   assert.equal(requests.some(request => request.url.includes('/rest/v1/tenants?select=id,app_settings')), false);
+});
+
+test('admin can enable and disable their barber booking entity', async () => {
+  const enableResponse = makeResponse();
+  await handler(makeRequest('PATCH', {
+    id: 'shop-1',
+    adminAsBarber: true
+  }, { path: ['update'] }), enableResponse);
+
+  assert.equal(enableResponse.statusCode, 200);
+  assert.equal(enableResponse.body.adminAsBarber, true);
+  assert.equal(enableResponse.body.adminBarber.user_id, 'user-1');
+  assert.equal(enableResponse.body.adminBarber.entity_type, 'barber');
+  assert.equal(adminBarberRecord.active, true);
+
+  const disableResponse = makeResponse();
+  await handler(makeRequest('PATCH', {
+    id: 'shop-1',
+    adminAsBarber: false
+  }, { path: ['update'] }), disableResponse);
+
+  assert.equal(disableResponse.statusCode, 200);
+  assert.equal(disableResponse.body.adminAsBarber, false);
+  assert.equal(adminBarberRecord.active, false);
+});
+
+test('only the tenant admin can toggle barber booking for their own seat', async () => {
+  const response = makeResponse();
+  await handler(makeRequest('PATCH', {
+    id: 'shop-1',
+    adminAsBarber: 'true'
+  }, { path: ['update'] }), response);
+
+  assert.equal(response.statusCode, 403);
+  assert.equal(adminBarberRecord, null);
 });

@@ -1163,8 +1163,10 @@ export default function App() {
         nombreBarberia: entity.name,
         especialidad: 'Barbero Profesional',
         estado: 'Activo',
+        active: entity.active,
         pausado: !entity.active,
         accessBlocked: entity.access_blocked,
+        esBarberoAdministrador: staff?.role === 'admin',
         outOfHoursPaused: Boolean(staff?.out_of_hours_paused ?? entity.out_of_hours_paused),
         independentWarningUntil: staff?.independent_warning_until ?? localProfile.independent_warning_until ?? null,
         showChairRent: Boolean(staff?.show_chair_rent ?? localProfile.show_chair_rent ?? false),
@@ -1641,6 +1643,7 @@ export default function App() {
             citas={citas} 
             onActualizarCita={actualizarCitaPersistida}
             onEliminarCita={eliminarCitaPersistida}
+            onCrearCita={crearCitaDesdePanel}
             currentTime={currentTime}
             barberos={barberos} 
             setBarberos={setBarberos} 
@@ -2236,6 +2239,7 @@ function VistaCliente({ barberos, tenants, perfilesIndependientes, servicios, ci
       return;
     }
 
+    nueva.bookingEntityId = barberosFiltrados.find(item => item.nombre === barbero)?.id;
     setCitas(actuales => [nueva, ...actuales]);
     setCitaCreada(nueva);
     setNombre('');
@@ -3632,7 +3636,7 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
   );
 }
 
-function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, onEliminarCita, currentTime, barberos, setBarberos, productos, setProductos, servicios, setServicios, devConfig, platformDeveloperConfig, onRedeemSubscription, licenciaVencida, incentivos, setIncentivos, credencialesAdmin, setCredencialesAdmin, tenantPrincipal, setTenants, tenants, agendaPausadaSede, bookingBlackouts, setBookingBlackouts, chairFeeConfig, setChairFeeConfig, logo, onLogoChange, showPlanInfo = false, uiMode = 'full', membershipPlanName = '', membershipPriceCop = 0, membershipMaxBarbers = 4, membershipExpiresAt }) {
+function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActualizarCita, onEliminarCita, currentTime, barberos, setBarberos, productos, setProductos, servicios, setServicios, devConfig, platformDeveloperConfig, onRedeemSubscription, licenciaVencida, incentivos, setIncentivos, credencialesAdmin, setCredencialesAdmin, tenantPrincipal, setTenants, tenants, agendaPausadaSede, bookingBlackouts, setBookingBlackouts, chairFeeConfig, setChairFeeConfig, logo, onLogoChange, showPlanInfo = false, uiMode = 'full', membershipPlanName = '', membershipPriceCop = 0, membershipMaxBarbers = 4, membershipExpiresAt }) {
   const [tab, setTab] = useState('resumen');
   const isDeveloperView = usuario?.role === 'superadmin';
   const isBasicMode = uiMode === 'basic';
@@ -3642,6 +3646,16 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, o
   const [outsideHoursSavingId, setOutsideHoursSavingId] = useState('');
   const [newBarberPlan, setNewBarberPlan] = useState(defaultSubscriptionPlan);
   const tenantActivo = tenantActualParaAdmin || tenantPrincipal;
+  const adminBarber = barberos.find(barber => (
+    barber.esBarberoAdministrador && barber.sedeId === tenantActivo?.id
+  ));
+  const adminAsBarberEnabled = Boolean(adminBarber && adminBarber.active !== false && !adminBarber.pausado);
+  const [adminBarberSaving, setAdminBarberSaving] = useState(false);
+  const [adminBarberError, setAdminBarberError] = useState('');
+  const [adminServiceName, setAdminServiceName] = useState(servicios[0]?.nombre || '');
+  const [adminServicePrice, setAdminServicePrice] = useState(Number(servicios[0]?.precio) || 0);
+  const [adminPaymentMethod, setAdminPaymentMethod] = useState('efectivo');
+  const [adminServiceSaving, setAdminServiceSaving] = useState(false);
   const maxBarbersForTenant = Number(tenantActivo?.maxBarbers) || 4;
   const [cashLedger, setCashLedger] = useState(() => {
     const tenantId = tenantActivo?.id || '';
@@ -3708,8 +3722,10 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, o
   };
 
   useEffect(() => {
-    if (isBasicMode && !['resumen', 'barberos', 'servicios'].includes(tab)) setTab('resumen');
-  }, [isBasicMode, tab]);
+    const allowedBasicTabs = ['resumen', 'barberos', 'servicios'];
+    if (adminAsBarberEnabled) allowedBasicTabs.push('mis_motiladas');
+    if (isBasicMode && !allowedBasicTabs.includes(tab)) setTab('resumen');
+  }, [adminAsBarberEnabled, isBasicMode, tab]);
 
   useEffect(() => {
     if (!supabaseConfigured || !tenantActivo?.id) return undefined;
@@ -3948,6 +3964,65 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, o
     }
   };
 
+  const handleToggleAdminAsBarber = async (enabled) => {
+    if (!tenantActivo?.id || adminBarberSaving) return;
+    setAdminBarberSaving(true);
+    setAdminBarberError('');
+    try {
+      let entity = null;
+      if (supabaseConfigured) {
+        const result = await requestStaffApi('/api/tenants/update', {
+          method: 'PATCH',
+          body: JSON.stringify({ id: tenantActivo.id, adminAsBarber: enabled })
+        });
+        entity = result.adminBarber;
+        if (enabled && !entity?.id) {
+          throw new Error('No se pudo crear el perfil de barbero del administrador.');
+        }
+      }
+
+      const currentAdminBarber = barberos.find(barber => (
+        barber.esBarberoAdministrador && barber.sedeId === tenantActivo.id
+      ));
+      const entityId = entity?.id || currentAdminBarber?.id || `admin-${tenantActivo.id}`;
+      const updatedAdminBarber = {
+        ...currentAdminBarber,
+        id: entityId,
+        entityId,
+        profile_id: usuario?.id,
+        profileUsername: usuario?.username || usuario?.nombre,
+        username: usuario?.username || usuario?.nombre || 'Administrador',
+        nombre: entity?.name || currentAdminBarber?.nombre || usuario?.nombre || 'Administrador',
+        propietario: entity?.name || currentAdminBarber?.propietario || usuario?.nombre || 'Administrador',
+        nombreBarberia: entity?.name || currentAdminBarber?.nombreBarberia || usuario?.nombre || 'Administrador',
+        especialidad: 'Administrador · Barbero',
+        estado: 'Activo',
+        active: entity?.active ?? enabled,
+        pausado: !(entity?.active ?? enabled),
+        accessBlocked: Boolean(entity?.access_blocked),
+        accessDisabled: false,
+        authUserId: entity?.user_id || usuario?.id,
+        sedeId: tenantActivo.id,
+        billingCycleDays: Number(entity?.billing_cycle_days) || 30,
+        billingCycleStartedAt: entity?.billing_cycle_started_at || new Date().toISOString(),
+        esBarberoAdministrador: true,
+        isLocked: Boolean(entity?.access_blocked)
+      };
+      setBarberos(current => {
+        const existing = current.find(barber => (
+          barber.esBarberoAdministrador && barber.sedeId === tenantActivo.id
+        ));
+        return existing
+          ? current.map(barber => barber.id === existing.id ? updatedAdminBarber : barber)
+          : [...current, updatedAdminBarber];
+      });
+    } catch (error) {
+      setAdminBarberError(error.message || 'No se pudo actualizar la disponibilidad del administrador como barbero.');
+    } finally {
+      setAdminBarberSaving(false);
+    }
+  };
+
   const handleEliminarBarberoDefinitivo = async (barberId, nombreBarbero) => {
     if (window.confirm(`¿Desea desactivar la cuenta de ${nombreBarbero}? Se conservará el historial de sus citas.`)) {
       if (supabaseConfigured) {
@@ -3979,6 +4054,47 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, o
   const handleEliminarCitaAdmin = (id) => {
     if (window.confirm('¿Desea anular o eliminar definitivamente esta cita de la sede?')) {
       onEliminarCita(id).catch(error => alert(error.message || 'No se pudo eliminar la cita.'));
+    }
+  };
+
+  const handleRegisterAdminService = async (event) => {
+    event.preventDefault();
+    const price = Number(adminServicePrice);
+    if (!adminAsBarberEnabled || !adminBarber?.id || !adminServiceName.trim()
+      || !Number.isFinite(price) || price < 0
+    ) {
+      setAdminBarberError('Selecciona un servicio y un precio válido antes de registrar la atención.');
+      return;
+    }
+
+    const appointmentId = `c${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const appointment = {
+      id: appointmentId,
+      cliente: adminPaymentMethod === 'transferencia'
+        ? 'Cliente (Pago por Transferencia)'
+        : 'Cliente Presencial (Efectivo)',
+      tipoCobro: 'sin_cita',
+      barbero: adminBarber.nombre,
+      servicio: adminServiceName.trim(),
+      fecha: fechaLocalIso(new Date(currentTime)),
+      hora: new Date(currentTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      precio: price,
+      estado: 'confirmada',
+      metodoPago: adminPaymentMethod,
+      establecimientoId: tenantActivo.id,
+      registradoEnApp: true,
+      motivoCancelacion: null
+    };
+
+    setAdminServiceSaving(true);
+    setAdminBarberError('');
+    try {
+      await onCrearCita(appointment, adminBarber.id);
+      await onActualizarCita(appointmentId, { estado: 'completada', registradoEnApp: true });
+    } catch (error) {
+      setAdminBarberError(error.message || 'No se pudo registrar el servicio del administrador.');
+    } finally {
+      setAdminServiceSaving(false);
     }
   };
 
@@ -4214,6 +4330,20 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, o
     if (entityId) return barberEntityIds.has(entityId);
     return !supabaseConfigured && barberNames.has((appointment.barbero || '').trim().toLocaleLowerCase('es'));
   });
+  const citasAdmin = adminBarber
+    ? citasDeEstaSede.filter(appointment => {
+      const entityId = appointment.bookingEntityId || appointment.booking_entity_id;
+      if (entityId) return entityId === adminBarber.id;
+      return !supabaseConfigured
+        && (appointment.barbero || '').trim().toLocaleLowerCase('es')
+          === (adminBarber.nombre || '').trim().toLocaleLowerCase('es');
+    })
+    : [];
+  const citasAdminDelDia = citasAdmin.filter(appointment => appointmentDate(appointment) === fechaLocalIso(new Date(currentTime)));
+  const ventasAdminDelDia = summarizeAppointmentSales(citasAdminDelDia);
+  const ventasAdminDelMes = summarizeAppointmentSales(citasAdmin.filter(appointment => (
+    appointmentDate(appointment).startsWith(fechaLocalIso(new Date(currentTime)).slice(0, 7))
+  )));
   const todayKey = fechaLocalIso(new Date(currentTime));
   const monthKey = todayKey.slice(0, 7);
   const citasDelDia = citasDeEstaSede.filter(appointment => appointmentDate(appointment) === todayKey);
@@ -4244,9 +4374,13 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, o
   const localExpenseToday = sumLocalLedger('expense', 'day');
   const localExpenseMonth = sumLocalLedger('expense', 'month');
   const activeChairCount = barberosDeEstaSede.filter(barber => (
+    !barber.esBarberoAdministrador
+    &&
     barber.active !== false && !barber.accessDisabled && !barber.accessBlocked
   )).length;
-  const barberosInactivos = barberosDeEstaSede.filter(barber => inactivoPorDias(barber, currentTime));
+  const barberosInactivos = barberosDeEstaSede.filter(barber => (
+    !barber.esBarberoAdministrador && inactivoPorDias(barber, currentTime)
+  ));
   const outsideHoursActivityEvents = outsideHoursEvents.filter(event => (
     event.action_type === 'barber_out_of_hours_activity'
   ));
@@ -4309,6 +4443,24 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, o
         />
       )}
 
+      <section aria-label="Atención del administrador" style={{ backgroundColor: '#0f172a', border: '1px solid rgba(245, 158, 11, 0.35)', borderRadius: '9px', padding: '10px 12px' }}>
+        <label style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#f8fafc', fontSize: '11px', fontWeight: 'bold', cursor: adminBarberSaving ? 'wait' : 'pointer' }}>
+          <input
+            type="checkbox"
+            checked={adminAsBarberEnabled}
+            disabled={adminBarberSaving}
+            onChange={event => handleToggleAdminAsBarber(event.target.checked)}
+            style={{ accentColor: '#f59e0b' }}
+          />
+          También atiendo clientes (aparecer como barbero)
+          {adminBarberSaving && <span style={{ color: '#94a3b8', fontWeight: 'normal' }}>Guardando…</span>}
+        </label>
+        <p style={{ margin: '5px 0 0 24px', color: '#94a3b8', fontSize: '10px' }}>
+          Al activarlo, el administrador aparecerá en las reservas de la sede y podrá gestionar sus citas y producción aquí.
+        </p>
+        {adminBarberError && <p role="alert" style={{ margin: '7px 0 0', color: '#fca5a5', fontSize: '10px' }}>{adminBarberError}</p>}
+      </section>
+
       {barberosInactivos.length > 0 && (
         <div role="status" style={{ backgroundColor: '#451a03', border: '1px solid #f59e0b', color: '#fde68a', borderRadius: '8px', padding: '10px', fontSize: '11px' }}>
           Sin actividad por 30 días o más: {barberosInactivos.map(barber => barber.nombre).join(', ')}.
@@ -4350,6 +4502,7 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, o
         <button type="button" onClick={() => setTab('resumen')} style={{ padding: '8px 12px', background: tab === 'resumen' ? '#f59e0b' : 'transparent', color: tab === 'resumen' ? '#020617' : '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold', whiteSpace: 'nowrap' }}>Resumen & Ingresos</button>
         {!isBasicMode && <button type="button" onClick={() => setTab('incentivos')} style={{ padding: '8px 12px', background: tab === 'incentivos' ? '#f59e0b' : 'transparent', color: tab === 'incentivos' ? '#020617' : '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold', whiteSpace: 'nowrap' }}>🎁 Incentivos</button>}
         <button type="button" onClick={() => setTab('barberos')} style={{ padding: '8px 12px', background: tab === 'barberos' ? '#f59e0b' : 'transparent', color: tab === 'barberos' ? '#020617' : '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold', whiteSpace: 'nowrap' }}>Barberos & Sillas</button>
+        {adminAsBarberEnabled && <button type="button" onClick={() => setTab('mis_motiladas')} style={{ padding: '8px 12px', background: tab === 'mis_motiladas' ? '#f59e0b' : 'transparent', color: tab === 'mis_motiladas' ? '#020617' : '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold', whiteSpace: 'nowrap' }}>Mis Motiladas</button>}
         <button type="button" onClick={() => setTab('servicios')} style={{ padding: '8px 12px', background: tab === 'servicios' ? '#f59e0b' : 'transparent', color: tab === 'servicios' ? '#020617' : '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold', whiteSpace: 'nowrap' }}>Servicios & Precios</button>
         {!isBasicMode && <button type="button" onClick={() => setTab('productos')} style={{ padding: '8px 12px', background: tab === 'productos' ? '#f59e0b' : 'transparent', color: tab === 'productos' ? '#020617' : '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold', whiteSpace: 'nowrap' }}>Inventario</button>}
         {!isBasicMode && <button type="button" onClick={() => setTab('config_admin')} style={{ padding: '8px 12px', background: tab === 'config_admin' ? '#f59e0b' : 'transparent', color: tab === 'config_admin' ? '#020617' : '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold', whiteSpace: 'nowrap' }}>Ajustes & Tiempos</button>}
@@ -4369,7 +4522,7 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, o
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px', color: '#cbd5e1', fontSize: '11px' }}>
                   <div>Hoy: citas ${(ventasDiaSede.scheduledIncome).toLocaleString('es-CO')} · rápidos ${(ventasDiaSede.quickIncome).toLocaleString('es-CO')} · producido <strong style={{ color: '#34d399' }}>${ventasDiaSede.totalProduced.toLocaleString('es-CO')}</strong></div>
                   <div>Mes: citas ${(ventasMesSede.scheduledIncome).toLocaleString('es-CO')} · rápidos ${(ventasMesSede.quickIncome).toLocaleString('es-CO')} · producido <strong style={{ color: '#34d399' }}>${ventasMesSede.totalProduced.toLocaleString('es-CO')}</strong></div>
-                  <div>Puestos ocupados: <strong>{activeChairCount}</strong> activos de {barberosDeEstaSede.length} perfiles vinculados.</div>
+                  <div>Puestos ocupados: <strong>{activeChairCount}</strong> activos de {barberosDeEstaSede.filter(barber => !barber.esBarberoAdministrador).length} perfiles vinculados.</div>
                 </div>
               </section>
 
@@ -4379,7 +4532,7 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, o
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '8px' }}>
                   {barberClosingRows.map(({ barber, day, month }) => (
                     <article key={barber.id} style={{ backgroundColor: '#020617', border: '1px solid #334155', borderRadius: '8px', padding: '10px' }}>
-                      <strong style={{ color: '#fff', fontSize: '11px' }}>{barber.nombre}</strong>
+                      <strong style={{ color: '#fff', fontSize: '11px' }}>{barber.nombre}{barber.esBarberoAdministrador ? ' (Administrador)' : ''}</strong>
                       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginTop: '7px', color: '#cbd5e1', fontSize: '9px' }}>
                         <div>
                           <strong style={{ color: '#fbbf24' }}>Hoy</strong>
@@ -4480,6 +4633,66 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, o
         </div>
       )}
 
+      {tab === 'mis_motiladas' && adminAsBarberEnabled && (
+        <section aria-label="Mis Motiladas" style={{ display: 'grid', gap: '12px' }}>
+          <div style={{ backgroundColor: '#0f172a', border: '1px solid #059669', borderRadius: '10px', padding: '12px' }}>
+            <h3 style={{ margin: '0 0 8px', color: '#34d399', fontSize: '13px' }}>Mi producción</h3>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px', color: '#cbd5e1', fontSize: '11px' }}>
+              <span>Hoy: {citasAdminDelDia.length} atenciones · <strong style={{ color: '#34d399' }}>${ventasAdminDelDia.totalProduced.toLocaleString('es-CO')}</strong></span>
+              <span>Este mes: {citasAdmin.filter(appointment => appointmentDate(appointment).startsWith(monthKey)).length} atenciones · <strong style={{ color: '#34d399' }}>${ventasAdminDelMes.totalProduced.toLocaleString('es-CO')}</strong></span>
+            </div>
+          </div>
+
+          <form onSubmit={handleRegisterAdminService} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', backgroundColor: '#0f172a', border: '1px solid rgba(245, 158, 11, 0.35)', borderRadius: '10px', padding: '12px' }}>
+            <h3 style={{ gridColumn: '1 / -1', margin: 0, color: '#fbbf24', fontSize: '12px' }}>Registrar servicio atendido sin cita</h3>
+            <input
+              aria-label="Servicio realizado por el administrador"
+              list="admin-barber-services"
+              value={adminServiceName}
+              onChange={event => {
+                const serviceName = event.target.value;
+                setAdminServiceName(serviceName);
+                const selectedService = servicios.find(service => service.nombre === serviceName);
+                if (selectedService) setAdminServicePrice(Number(selectedService.precio) || 0);
+              }}
+              placeholder="Nombre del servicio"
+              required
+              style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }}
+            />
+            <datalist id="admin-barber-services">
+              {servicios.map(service => <option key={service.id} value={service.nombre} />)}
+            </datalist>
+            <input aria-label="Precio del servicio del administrador" type="number" min="0" value={adminServicePrice} onChange={event => setAdminServicePrice(event.target.value)} placeholder="Valor COP" required style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
+            <select aria-label="Método de pago del servicio del administrador" value={adminPaymentMethod} onChange={event => setAdminPaymentMethod(event.target.value)} style={{ backgroundColor: '#020617', color: '#34d399', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }}>
+              <option value="efectivo">Efectivo</option>
+              <option value="transferencia">Transferencia</option>
+            </select>
+            <button type="submit" disabled={adminServiceSaving} style={{ backgroundColor: adminServiceSaving ? '#475569' : '#059669', color: '#fff', border: 0, borderRadius: '6px', padding: '8px', fontSize: '11px', fontWeight: 'bold', cursor: adminServiceSaving ? 'wait' : 'pointer' }}>
+              {adminServiceSaving ? 'Guardando…' : 'Registrar atención'}
+            </button>
+          </form>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '10px' }}>
+            {citasAdmin.map(appointment => (
+              <article key={appointment.id} style={{ backgroundColor: '#0f172a', border: '1px solid #334155', borderRadius: '9px', padding: '11px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: '8px' }}>
+                  <strong style={{ color: '#fff', fontSize: '12px' }}>{appointment.cliente}</strong>
+                  <span style={{ color: appointment.estado === 'completada' ? '#34d399' : appointment.estado === 'cancelada' ? '#fca5a5' : '#fbbf24', fontSize: '10px', fontWeight: 'bold' }}>{appointment.estado}</span>
+                </div>
+                <p style={{ margin: '5px 0', color: '#cbd5e1', fontSize: '10px' }}>{appointment.servicio} · {appointment.fecha} {appointment.hora}</p>
+                <strong style={{ color: '#34d399', fontSize: '11px' }}>${appointmentRevenue(appointment).toLocaleString('es-CO')}</strong>
+                {appointment.estado !== 'completada' && appointment.estado !== 'cancelada' && (
+                  <button type="button" onClick={() => onActualizarCita(appointment.id, { estado: 'completada', registradoEnApp: true }).catch(error => alert(error.message || 'No se pudo marcar la atención como completada.'))} style={{ display: 'block', marginTop: '8px', padding: '6px 9px', backgroundColor: '#064e3b', color: '#34d399', border: '1px solid #059669', borderRadius: '5px', fontSize: '10px', fontWeight: 'bold', cursor: 'pointer' }}>
+                    Marcar corte completado
+                  </button>
+                )}
+              </article>
+            ))}
+            {!citasAdmin.length && <p style={{ gridColumn: '1 / -1', margin: 0, padding: '16px', backgroundColor: '#0f172a', borderRadius: '8px', color: '#94a3b8', textAlign: 'center', fontSize: '11px' }}>Todavía no tienes citas asignadas.</p>}
+          </div>
+        </section>
+      )}
+
       {tab === 'incentivos' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           <div style={{ backgroundColor: '#0f172a', border: '1px solid rgba(245, 158, 11, 0.4)', padding: '16px', borderRadius: '12px' }}>
@@ -4504,7 +4717,7 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onActualizarCita, o
                 <select value={nuevoIncDestinatario} onChange={(e) => setNuevoIncDestinatario(e.target.value)} style={{ width: '100%', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px', boxSizing: 'border-box' }}>
                   <option value="Todos los Clientes">Todos los Clientes</option>
                   <option value="Todos los Barberos">Todos los Barberos</option>
-                  {barberosDeEstaSede.map(b => (
+                  {barberosDeEstaSede.filter(b => !b.esBarberoAdministrador).map(b => (
                     <option key={b.id} value={b.nombre}>Barbero: {b.nombre}</option>
                   ))}
                 </select>

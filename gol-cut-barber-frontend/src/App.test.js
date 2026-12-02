@@ -106,6 +106,30 @@ test('guarda y recupera cambios del catálogo al volver a iniciar sesión', () =
   expect(screen.getByText('Corte Persistente')).toBeInTheDocument();
 });
 
+test('el administrador puede activar su perfil de barbero y sumar un servicio a su producción', async () => {
+  render(<App />);
+  iniciarSesion('admin', 'admin123');
+
+  fireEvent.click(screen.getByRole('checkbox', {
+    name: 'También atiendo clientes (aparecer como barbero)'
+  }));
+  fireEvent.click(screen.getByRole('button', { name: 'Mis Motiladas' }));
+
+  fireEvent.change(screen.getByLabelText('Servicio realizado por el administrador'), {
+    target: { value: 'Corte del administrador' }
+  });
+  fireEvent.change(screen.getByLabelText('Precio del servicio del administrador'), {
+    target: { value: '50000' }
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Registrar atención' }));
+
+  await waitFor(() => {
+    expect(screen.getByRole('button', { name: 'Registrar atención' })).toBeEnabled();
+  });
+  expect(screen.getByText(/Corte del administrador ·/)).toBeInTheDocument();
+  expect(screen.getByRole('main').textContent).toContain('Hoy: 1 atenciones · $50.000');
+});
+
 test('el desarrollador puede abrir la sede específica seleccionada para repararla', () => {
   localStorage.setItem('gol_cut_tenants', JSON.stringify([
     {
