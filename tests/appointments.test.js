@@ -16,6 +16,7 @@ let staffAuthorized;
 let staffRole;
 let slotConflict;
 let insertFailureMessage;
+let rateLimitError;
 
 beforeEach(() => {
   requests = [];
@@ -24,6 +25,7 @@ beforeEach(() => {
   staffRole = 'barber';
   slotConflict = false;
   insertFailureMessage = '';
+  rateLimitError = null;
   entityRecord = {
     id: 'barber-1',
     tenant_id: 'shop-1',
@@ -66,6 +68,13 @@ beforeEach(() => {
       };
     }
     if (String(url).includes('/rpc/consume_booking_rate_limit')) {
+      if (rateLimitError) {
+        return {
+          ok: false,
+          status: rateLimitError.status,
+          text: async () => JSON.stringify({ message: rateLimitError.message })
+        };
+      }
       return { ok: true, status: 200, text: async () => JSON.stringify(rateAllowed) };
     }
     if (String(url).includes('/rest/v1/booking_entities?')) {
@@ -287,6 +296,39 @@ test('rejects bookings when the rate limit is exceeded', async () => {
 
   assert.equal(response.statusCode, 429);
   assert.equal(requests.length, 1);
+});
+
+test('continues booking and warns when the rate limit RPC is missing from the schema', async () => {
+  rateLimitError = {
+    status: 404,
+    message: 'Could not find the function public.consume_booking_rate_limit(text, integer, integer) in the schema cache'
+  };
+  const warnings = [];
+  const originalWarn = console.warn;
+  console.warn = (...args) => warnings.push(args);
+  const response = makeResponse();
+
+  try {
+    await handler(makeRequest(appointmentInput), response);
+  } finally {
+    console.warn = originalWarn;
+  }
+
+  assert.equal(response.statusCode, 201);
+  assert.equal(requests.some(request => request.url.includes('/rest/v1/appointments?on_conflict=id')), true);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0][1], /consume_booking_rate_limit/);
+});
+
+test('still rejects bookings when the rate limit RPC fails for another reason', async () => {
+  rateLimitError = { status: 503, message: 'Rate limiter database unavailable.' };
+  const response = makeResponse();
+
+  await handler(makeRequest(appointmentInput), response);
+
+  assert.equal(response.statusCode, 500);
+  assert.equal(response.body.error, rateLimitError.message);
+  assert.equal(requests.some(request => request.url.includes('/rest/v1/appointments?on_conflict=id')), false);
 });
 
 test('rejects bookings for manually blocked barbers', async () => {
