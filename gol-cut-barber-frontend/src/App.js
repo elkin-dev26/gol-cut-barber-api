@@ -2239,7 +2239,10 @@ function VistaCliente({ barberos, tenants, perfilesIndependientes, servicios, ci
           })
         });
         const result = await response.json();
-        if (!response.ok) throw new Error(result.error || 'No se pudo registrar la cita.');
+        const apiError = [result?.error, result?.message].find(message => (
+          typeof message === 'string' && message.trim()
+        ));
+        if (!response.ok) throw new Error(apiError || 'No se pudo registrar la cita.');
         nueva.bookingEntityId = selectedEntity.id;
         setCitas(actuales => [nueva, ...actuales]);
         setCitaCreada(nueva);

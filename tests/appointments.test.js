@@ -15,6 +15,7 @@ let tenantRecord;
 let staffAuthorized;
 let staffRole;
 let slotConflict;
+let insertFailureMessage;
 
 beforeEach(() => {
   requests = [];
@@ -22,6 +23,7 @@ beforeEach(() => {
   staffAuthorized = false;
   staffRole = 'barber';
   slotConflict = false;
+  insertFailureMessage = '';
   entityRecord = {
     id: 'barber-1',
     tenant_id: 'shop-1',
@@ -81,6 +83,13 @@ beforeEach(() => {
       };
     }
     if (String(url).includes('/rest/v1/appointments?on_conflict=id')) {
+      if (insertFailureMessage) {
+        return {
+          ok: false,
+          status: 500,
+          text: async () => JSON.stringify({ message: insertFailureMessage })
+        };
+      }
       if (slotConflict) {
         return {
           ok: false,
@@ -157,6 +166,84 @@ test('resolves the create route from the request URL when the dynamic query path
 
   assert.equal(response.statusCode, 201);
   assert.equal(response.body.appointmentId, appointmentInput.appointmentId);
+});
+
+test('maps appointment aliases and numeric strings to the Supabase schema', async () => {
+  const response = makeResponse();
+  await handler(makeRequest({
+    id: 'appointment-alias',
+    entity_id: 'barber-1',
+    sede: { id: 'shop-1' },
+    customer_name: ' Cliente Alias ',
+    servicio: ' Corte Alias ',
+    fecha: '2027-02-10',
+    hora: '11:00 AM',
+    precio: '27500',
+    estado: 'confirmada'
+  }), response);
+
+  assert.equal(response.statusCode, 201);
+  const insertRequest = requests.find(request => request.url.includes('/rest/v1/appointments?on_conflict=id'));
+  assert.deepEqual(JSON.parse(insertRequest.options.body), {
+    id: 'appointment-alias',
+    tenant_id: 'shop-1',
+    booking_entity_id: 'barber-1',
+    customer_name: 'Cliente Alias',
+    service_name: 'Corte Alias',
+    appointment_date: '2027-02-10',
+    appointment_time: '11:00 AM',
+    price: 27500,
+    status: 'confirmed'
+  });
+});
+
+test('accepts a barber_id and sede_id as booking identifiers', async () => {
+  const response = makeResponse();
+  await handler(makeRequest({
+    id: 'appointment-barber-alias',
+    barber_id: 'barber-1',
+    sede_id: 'shop-1',
+    cliente: 'Cliente',
+    service_name: 'Corte',
+    appointment_date: '2027-02-10',
+    appointment_time: '11:30 AM',
+    price: 18000
+  }), response);
+
+  assert.equal(response.statusCode, 201);
+  const insertRequest = requests.find(request => request.url.includes('/rest/v1/appointments?on_conflict=id'));
+  const inserted = JSON.parse(insertRequest.options.body);
+  assert.equal(inserted.tenant_id, 'shop-1');
+  assert.equal(inserted.booking_entity_id, 'barber-1');
+  assert.equal(inserted.customer_name, 'Cliente');
+  assert.equal(inserted.service_name, 'Corte');
+});
+
+test('generates a missing appointment id and defaults omitted price and status safely', async () => {
+  const input = { ...appointmentInput };
+  delete input.appointmentId;
+  delete input.price;
+  const response = makeResponse();
+
+  await handler(makeRequest(input), response);
+
+  assert.equal(response.statusCode, 201);
+  assert.match(response.body.appointmentId, /^[0-9a-f-]{36}$/i);
+  const insertRequest = requests.find(request => request.url.includes('/rest/v1/appointments?on_conflict=id'));
+  const inserted = JSON.parse(insertRequest.options.body);
+  assert.equal(inserted.id, response.body.appointmentId);
+  assert.equal(inserted.price, 0);
+  assert.equal(inserted.status, 'confirmed');
+});
+
+test('returns the Supabase insert error message to the caller', async () => {
+  insertFailureMessage = 'booking_entity_id violates foreign key constraint';
+  const response = makeResponse();
+
+  await handler(makeRequest(appointmentInput), response);
+
+  assert.equal(response.statusCode, 500);
+  assert.equal(response.body.error, insertFailureMessage);
 });
 
 test('returns a clear conflict when another client has just booked the same slot', async () => {
