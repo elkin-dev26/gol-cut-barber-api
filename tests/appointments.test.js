@@ -15,6 +15,8 @@ let tenantRecord;
 let staffAuthorized;
 let staffRole;
 let slotConflict;
+let appointmentIdConflict;
+let existingAppointment;
 let insertFailureMessage;
 let rateLimitError;
 
@@ -24,6 +26,8 @@ beforeEach(() => {
   staffAuthorized = false;
   staffRole = 'barber';
   slotConflict = false;
+  appointmentIdConflict = false;
+  existingAppointment = null;
   insertFailureMessage = '';
   rateLimitError = null;
   entityRecord = {
@@ -91,7 +95,14 @@ beforeEach(() => {
         text: async () => JSON.stringify([tenantRecord])
       };
     }
-    if (String(url).includes('/rest/v1/appointments?on_conflict=id')) {
+    if (String(url).includes('/rest/v1/appointments?select=tenant_id,booking_entity_id')) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify(existingAppointment ? [existingAppointment] : [])
+      };
+    }
+    if (String(url).endsWith('/rest/v1/appointments') && options.method === 'POST') {
       if (insertFailureMessage) {
         return {
           ok: false,
@@ -99,7 +110,7 @@ beforeEach(() => {
           text: async () => JSON.stringify({ message: insertFailureMessage })
         };
       }
-      if (slotConflict) {
+      if (slotConflict || appointmentIdConflict) {
         return {
           ok: false,
           status: 409,
@@ -151,6 +162,10 @@ const appointmentInput = {
   appointmentTime: '10:00 AM',
   price: 25000
 };
+const findAppointmentInsert = () => requests.find(request => (
+  request.url.endsWith('/rest/v1/appointments') && request.options.method === 'POST'
+));
+const hasAppointmentInsert = () => Boolean(findAppointmentInsert());
 
 test('stores the appointment without requiring WhatsApp or email services', async () => {
   const response = makeResponse();
@@ -160,8 +175,9 @@ test('stores the appointment without requiring WhatsApp or email services', asyn
   assert.equal(response.body.appointmentId, appointmentInput.appointmentId);
   assert.equal(response.body.message, 'La cita se guardó correctamente.');
   assert.equal(requests.length, 4);
-  const appointment = requests.find(request => request.url.includes('/rest/v1/appointments?on_conflict=id'));
+  const appointment = findAppointmentInsert();
   assert.equal(JSON.parse(appointment.options.body).status, 'confirmed');
+  assert.equal(appointment.url.includes('on_conflict'), false);
   assert.ok(requests.every(request => request.url.startsWith(process.env.SUPABASE_URL)));
 });
 
@@ -192,7 +208,7 @@ test('maps appointment aliases and numeric strings to the Supabase schema', asyn
   }), response);
 
   assert.equal(response.statusCode, 201);
-  const insertRequest = requests.find(request => request.url.includes('/rest/v1/appointments?on_conflict=id'));
+  const insertRequest = findAppointmentInsert();
   assert.deepEqual(JSON.parse(insertRequest.options.body), {
     id: 'appointment-alias',
     tenant_id: 'shop-1',
@@ -220,7 +236,7 @@ test('accepts a barber_id and sede_id as booking identifiers', async () => {
   }), response);
 
   assert.equal(response.statusCode, 201);
-  const insertRequest = requests.find(request => request.url.includes('/rest/v1/appointments?on_conflict=id'));
+  const insertRequest = findAppointmentInsert();
   const inserted = JSON.parse(insertRequest.options.body);
   assert.equal(inserted.tenant_id, 'shop-1');
   assert.equal(inserted.booking_entity_id, 'barber-1');
@@ -238,7 +254,7 @@ test('generates a missing appointment id and defaults omitted price and status s
 
   assert.equal(response.statusCode, 201);
   assert.match(response.body.appointmentId, /^[0-9a-f-]{36}$/i);
-  const insertRequest = requests.find(request => request.url.includes('/rest/v1/appointments?on_conflict=id'));
+  const insertRequest = findAppointmentInsert();
   const inserted = JSON.parse(insertRequest.options.body);
   assert.equal(inserted.id, response.body.appointmentId);
   assert.equal(inserted.price, 0);
@@ -264,6 +280,47 @@ test('returns a clear conflict when another client has just booked the same slot
   assert.match(response.body.error, /horario acaba de ser ocupado/i);
 });
 
+test('treats a repeated insert with the same appointment id and data as an idempotent retry', async () => {
+  appointmentIdConflict = true;
+  existingAppointment = {
+    tenant_id: 'shop-1',
+    booking_entity_id: 'barber-1',
+    customer_name: 'Cliente',
+    service_name: 'Corte',
+    appointment_date: '2027-02-10',
+    appointment_time: '10:00 AM',
+    price: 25000,
+    status: 'confirmed'
+  };
+  const response = makeResponse();
+
+  await handler(makeRequest(appointmentInput), response);
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.body, { appointmentId: appointmentInput.appointmentId, duplicate: true });
+  assert.equal(requests.some(request => request.url.includes('on_conflict')), false);
+});
+
+test('rejects reusing an existing appointment id with different data', async () => {
+  appointmentIdConflict = true;
+  existingAppointment = {
+    tenant_id: 'shop-1',
+    booking_entity_id: 'barber-1',
+    customer_name: 'Otra persona',
+    service_name: 'Corte',
+    appointment_date: '2027-02-10',
+    appointment_time: '10:00 AM',
+    price: 25000,
+    status: 'confirmed'
+  };
+  const response = makeResponse();
+
+  await handler(makeRequest(appointmentInput), response);
+
+  assert.equal(response.statusCode, 409);
+  assert.match(response.body.error, /identificador.*ya está en uso/i);
+});
+
 test('defines an atomic partial unique index for active appointment slots', () => {
   const sql = readFileSync(join(__dirname, '..', 'supabase', 'audit_and_security.sql'), 'utf8');
 
@@ -277,7 +334,7 @@ test('only the assigned signed-in barber can create an appointment as completed'
   await handler(makeRequest({ ...appointmentInput, status: 'completed' }), unauthorized);
 
   assert.equal(unauthorized.statusCode, 403);
-  assert.equal(requests.some(request => request.url.includes('/rest/v1/appointments?on_conflict=id')), false);
+  assert.equal(hasAppointmentInsert(), false);
 
   requests = [];
   staffAuthorized = true;
@@ -285,7 +342,7 @@ test('only the assigned signed-in barber can create an appointment as completed'
   await handler(makeRequest({ ...appointmentInput, status: 'completed' }, 'Bearer staff-token'), response);
 
   assert.equal(response.statusCode, 201);
-  const appointment = requests.find(request => request.url.includes('/rest/v1/appointments?on_conflict=id'));
+  const appointment = findAppointmentInsert();
   assert.equal(JSON.parse(appointment.options.body).status, 'completed');
 });
 
@@ -315,7 +372,7 @@ test('continues booking and warns when the rate limit RPC is missing from the sc
   }
 
   assert.equal(response.statusCode, 201);
-  assert.equal(requests.some(request => request.url.includes('/rest/v1/appointments?on_conflict=id')), true);
+  assert.equal(hasAppointmentInsert(), true);
   assert.equal(warnings.length, 1);
   assert.match(warnings[0][1], /consume_booking_rate_limit/);
 });
@@ -328,7 +385,7 @@ test('still rejects bookings when the rate limit RPC fails for another reason', 
 
   assert.equal(response.statusCode, 500);
   assert.equal(response.body.error, rateLimitError.message);
-  assert.equal(requests.some(request => request.url.includes('/rest/v1/appointments?on_conflict=id')), false);
+  assert.equal(hasAppointmentInsert(), false);
 });
 
 test('rejects bookings for manually blocked barbers', async () => {
@@ -338,7 +395,7 @@ test('rejects bookings for manually blocked barbers', async () => {
 
   assert.equal(response.statusCode, 404);
   assert.match(response.body.error, /no está disponible/i);
-  assert.equal(requests.some(request => request.url.includes('/rest/v1/appointments?on_conflict=id')), false);
+  assert.equal(hasAppointmentInsert(), false);
 });
 
 test('rejects bookings in a date and shift blocked by the administrator', async () => {
@@ -348,5 +405,5 @@ test('rejects bookings in a date and shift blocked by the administrator', async 
 
   assert.equal(response.statusCode, 409);
   assert.match(response.body.error, /horario seleccionado/i);
-  assert.equal(requests.some(request => request.url.includes('/rest/v1/appointments?on_conflict=id')), false);
+  assert.equal(hasAppointmentInsert(), false);
 });
