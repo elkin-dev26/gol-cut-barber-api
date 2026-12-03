@@ -16,6 +16,7 @@ import {
   createActivationCode,
   evaluateAutoSubscriptionLock,
   isDeveloperAccount,
+  isPlatformNoticeForAudience,
   loadActivationCodeFinancials,
   loadDeveloperConfig,
   redeemActivationCode,
@@ -741,6 +742,26 @@ export default function App() {
     : null;
   const barberoParaVista = barberoVistaDesarrollador || barberoSesionActual || barberos[0];
   const sedeBarberoParaVista = tenants.find(tenant => tenant.id === barberoParaVista?.sedeId) || tenantPrincipal;
+  const barberNoticeAudience = activeRole === 'barbero'
+    && (isDeveloperView || usuarioAutenticado?.role === 'barbero')
+    ? barberoParaVista
+    : null;
+  const platformNoticeTenantId = barberNoticeAudience
+    ? barberNoticeAudience.sedeId
+    : isDeveloperView && activeRole === 'admin'
+      ? tenantActualParaAdmin?.id
+      : usuarioAutenticado?.tenantObj?.id
+        || usuarioAutenticado?.barberoObj?.sedeId
+        || usuarioAutenticado?.perfilIndepObj?.sedeId
+        || usuarioAutenticado?.perfilIndepObj?.id;
+  const platformNoticeUserId = barberNoticeAudience
+    ? barberNoticeAudience.authUserId || barberNoticeAudience.user_id || barberNoticeAudience.id
+    : isDeveloperView && activeRole === 'admin'
+      ? tenantActualParaAdmin?.authUserId
+      : usuarioAutenticado?.id
+        || usuarioAutenticado?.tenantObj?.authUserId
+        || usuarioAutenticado?.barberoObj?.authUserId
+        || usuarioAutenticado?.perfilIndepObj?.authUserId;
   const perfilIndependienteSesionActual = usuarioAutenticado?.perfilIndepObj
     ? perfilesIndependientes.find(profile => profile.id === usuarioAutenticado.perfilIndepObj.id) || usuarioAutenticado.perfilIndepObj
     : null;
@@ -1599,14 +1620,12 @@ export default function App() {
       )}
 
       <PlatformNoticeBanner
-        tenantId={usuarioAutenticado?.tenantObj?.id
-          || usuarioAutenticado?.barberoObj?.sedeId
-          || usuarioAutenticado?.perfilIndepObj?.sedeId
-          || usuarioAutenticado?.perfilIndepObj?.id}
-        userId={usuarioAutenticado?.id
-          || usuarioAutenticado?.tenantObj?.authUserId
-          || usuarioAutenticado?.barberoObj?.authUserId
-          || usuarioAutenticado?.perfilIndepObj?.authUserId}
+        tenantId={platformNoticeTenantId}
+        userId={platformNoticeUserId}
+        barberId={barberNoticeAudience?.id}
+        barberUserId={barberNoticeAudience?.user_id || barberNoticeAudience?.authUserId}
+        barberUsername={barberNoticeAudience?.username}
+        barberName={barberNoticeAudience?.nombre}
       />
       {appActivityError && <p role="alert" style={{ maxWidth: '1280px', width: 'calc(100% - 32px)', margin: '0 auto 8px', boxSizing: 'border-box', backgroundColor: '#7f1d1d', color: '#fecaca', borderRadius: '6px', padding: '8px', fontSize: '11px' }}>{appActivityError}</p>}
 
@@ -2003,32 +2022,27 @@ function MembershipInfoCard({ planName, priceCop, expiresAt, maxBarbers, support
   );
 }
 
-function PlatformNoticeBanner({ tenantId, userId }) {
+function PlatformNoticeBanner({ tenantId, userId, barberId, barberUserId, barberUsername, barberName }) {
   const [notices, setNotices] = useState([]);
   const [error, setError] = useState('');
   const [dismissedIds, setDismissedIds] = useState([]);
 
   useEffect(() => {
+    setNotices([]);
+    setDismissedIds([]);
+    setError('');
     if (!supabaseConfigured) return undefined;
     let active = true;
-    const filters = ['target_scope.eq.all'];
-    if (tenantId) filters.push(`target_tenant_id.eq.${tenantId}`);
-    if (userId) filters.push(`target_user_id.eq.${userId}`);
     supabase
       .from('platform_notices')
-      .select('id,title,message,level,target_scope,target_tenant_id,target_user_id,is_active,created_at')
+      .select('*')
       .eq('is_active', true)
-      .or(filters.join(','))
       .order('created_at', { ascending: false })
-      .limit(10)
       .then(({ data, error: queryError }) => {
         if (queryError) throw queryError;
         if (!active) return;
-        setNotices((data || []).filter(notice => (
-          notice.target_scope === 'all'
-          || (tenantId && notice.target_tenant_id === tenantId)
-          || (userId && notice.target_user_id === userId)
-        )));
+        const audience = { tenantId, userId, barberId, barberUserId, barberUsername, barberName };
+        setNotices((data || []).filter(notice => isPlatformNoticeForAudience(notice, audience)));
         setError('');
       })
       .catch(queryError => {
@@ -2037,7 +2051,7 @@ function PlatformNoticeBanner({ tenantId, userId }) {
     return () => {
       active = false;
     };
-  }, [tenantId, userId]);
+  }, [tenantId, userId, barberId, barberUserId, barberUsername, barberName]);
 
   const colors = {
     info: { border: '#3b82f6', text: '#bfdbfe' },
@@ -5316,7 +5330,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     const loadNotices = async () => {
       const { data, error } = await supabase
         .from('platform_notices')
-        .select('id,title,message,level,target_scope,target_tenant_id,target_user_id,is_active,created_at')
+        .select('*')
         .order('created_at', { ascending: false });
       if (error) throw error;
       if (active) {
@@ -5422,7 +5436,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
           target_user_id: noticeScope === 'user' ? noticeUserId : null,
           is_active: true
         })
-        .select('id,title,message,level,target_scope,target_tenant_id,target_user_id,is_active,created_at')
+        .select('*')
         .single();
       if (error) throw error;
       setPlatformNotices(current => [data, ...current]);
@@ -5452,6 +5466,26 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
         : item));
     } catch (error) {
       setPlatformNoticesError(error.message || 'No se pudo actualizar el aviso.');
+    } finally {
+      setPlatformNoticeSaving(false);
+    }
+  };
+
+  const deletePlatformNotice = async (notice) => {
+    setPlatformNoticeSaving(true);
+    setPlatformNoticesError('');
+    try {
+      const { data, error } = await supabase
+        .from('platform_notices')
+        .delete()
+        .eq('id', notice.id)
+        .select('id')
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) throw new Error('No se encontró el aviso para eliminar.');
+      setPlatformNotices(current => current.filter(item => item.id !== notice.id));
+    } catch (error) {
+      setPlatformNoticesError(error.message || 'No se pudo eliminar el aviso.');
     } finally {
       setPlatformNoticeSaving(false);
     }
@@ -7241,10 +7275,24 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
         </form>
         {platformNoticesError && <p role="alert" style={{ color: '#fca5a5', fontSize: '11px' }}>{platformNoticesError}</p>}
         <div style={{ display: 'grid', gap: '6px', marginTop: '10px' }}>
+          {!platformNotices.length && <p style={{ margin: 0, color: '#94a3b8', fontSize: '11px' }}>No hay avisos de plataforma registrados.</p>}
           {platformNotices.map(notice => (
-            <div key={notice.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', backgroundColor: '#020617', border: '1px solid #334155', borderRadius: '6px', padding: '8px' }}>
-              <span style={{ color: '#cbd5e1', fontSize: '11px' }}>{notice.title} · {notice.level} · {notice.target_scope} · {notice.is_active ? 'Activo' : 'Inactivo'}</span>
-              <button type="button" disabled={platformNoticeSaving} onClick={() => togglePlatformNotice(notice)} style={{ backgroundColor: notice.is_active ? '#78350f' : '#065f46', color: '#fff', border: 0, borderRadius: '4px', padding: '5px 8px', cursor: 'pointer' }}>{notice.is_active ? 'Desactivar' : 'Activar'}</button>
+            <div key={notice.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap', backgroundColor: '#020617', border: '1px solid #334155', borderRadius: '6px', padding: '8px' }}>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <strong style={{ display: 'block', color: '#e2e8f0', fontSize: '11px' }}>{notice.title}</strong>
+                <p style={{ margin: '4px 0', color: '#cbd5e1', fontSize: '11px', whiteSpace: 'pre-wrap' }}>{notice.message}</p>
+                <span style={{ color: '#94a3b8', fontSize: '10px' }}>
+                  Alcance: {notice.scope || notice.target_scope || '—'}
+                  {(notice.target_tenant_id || notice.target_user_id || notice.target_id)
+                    ? ` · Destinatario: ${notice.target_tenant_id || notice.target_user_id || notice.target_id}`
+                    : ''}
+                  {` · Estado: ${notice.is_active ? 'Activo' : 'Inactivo'}`}
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                <button type="button" disabled={platformNoticeSaving} onClick={() => togglePlatformNotice(notice)} style={{ backgroundColor: notice.is_active ? '#78350f' : '#065f46', color: '#fff', border: 0, borderRadius: '4px', padding: '5px 8px', cursor: platformNoticeSaving ? 'wait' : 'pointer' }}>{notice.is_active ? 'Desactivar' : 'Activar'}</button>
+                <button type="button" disabled={platformNoticeSaving} aria-label={`Eliminar aviso: ${notice.title}`} onClick={() => deletePlatformNotice(notice)} style={{ backgroundColor: '#7f1d1d', color: '#fecaca', border: 0, borderRadius: '4px', padding: '5px 8px', cursor: platformNoticeSaving ? 'wait' : 'pointer' }}>Eliminar</button>
+              </div>
             </div>
           ))}
         </div>

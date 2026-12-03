@@ -2,6 +2,60 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_GRACE_DAYS = 3;
 const PIN_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 
+const normalizeNoticeIdentity = (value) => String(value || '')
+  .normalize('NFD')
+  .replace(/[\u0300-\u036f]/g, '')
+  .trim()
+  .toLowerCase()
+  .replace(/\s+/g, ' ');
+
+const normalizeNoticeScope = (value) => {
+  const scope = normalizeNoticeIdentity(value);
+  if (scope === 'tenant' || scope === 'barbershop') return 'barbershop';
+  if (scope === 'user' || scope === 'specific_user' || scope === 'specific') return 'user';
+  return scope;
+};
+
+const noticeValuesMatch = (targets, identities) => {
+  const normalizedIdentities = identities
+    .map(normalizeNoticeIdentity)
+    .filter(Boolean);
+  return targets
+    .map(normalizeNoticeIdentity)
+    .filter(Boolean)
+    .some(target => normalizedIdentities.includes(target));
+};
+
+export const isPlatformNoticeForAudience = (notice, audience = {}) => {
+  const scopes = [notice?.scope, notice?.target_scope]
+    .map(normalizeNoticeScope)
+    .filter(Boolean);
+  if (scopes.includes('all')) return true;
+
+  const targetIds = [notice?.target_id, notice?.target_user_id];
+  if (scopes.includes('barbershop') && noticeValuesMatch(
+    [notice?.target_id, notice?.target_tenant_id],
+    [audience.tenantId]
+  )) return true;
+
+  const barberIdentities = [
+    audience.barberId,
+    audience.barberUserId,
+    audience.barberUsername,
+    audience.barberName,
+    audience.userId
+  ];
+  if (
+    (scopes.includes('user') || scopes.includes('barber'))
+    && noticeValuesMatch(targetIds, [
+      audience.userId,
+      ...barberIdentities
+    ])
+  ) return true;
+
+  return false;
+};
+
 const timestamp = (value) => {
   const parsed = value instanceof Date ? value.getTime() : new Date(value).getTime();
   return Number.isFinite(parsed) ? parsed : null;

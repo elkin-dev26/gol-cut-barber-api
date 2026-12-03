@@ -4,6 +4,7 @@ import {
   createActivationCode,
   evaluateAutoSubscriptionLock,
   isDeveloperAccount,
+  isPlatformNoticeForAudience,
   loadActivationCodeRevenue,
   redeemActivationCode
 } from './platformDeveloperLogic';
@@ -93,6 +94,49 @@ test('co-developer and successor email both identify developer accounts', () => 
   expect(isDeveloperAccount({ is_co_developer: true }, 'co@example.com', config)).toBe(true);
   expect(isDeveloperAccount({ role: 'admin' }, 'NEXT@example.com', config)).toBe(true);
   expect(isDeveloperAccount({ role: 'admin' }, 'other@example.com', config)).toBe(false);
+});
+
+test('platform notices recognize all audience and barbershop scope aliases', () => {
+  expect(isPlatformNoticeForAudience({ scope: 'all' })).toBe(true);
+  expect(isPlatformNoticeForAudience({
+    target_scope: 'tenant',
+    target_id: 'shop-1'
+  }, { tenantId: 'shop-1' })).toBe(true);
+  expect(isPlatformNoticeForAudience({
+    scope: 'barbershop',
+    target_tenant_id: 'shop-1'
+  }, { tenantId: 'shop-1' })).toBe(true);
+});
+
+test('platform notices match user and barber targets by id, user id, or normalized identity', () => {
+  const audience = {
+    userId: 'auth-user-1',
+    barberId: 'barber-1',
+    barberUserId: 'linked-user-1',
+    barberUsername: 'CortePro',
+    barberName: 'José Álvarez'
+  };
+
+  expect(isPlatformNoticeForAudience({
+    scope: 'specific_user',
+    target_user_id: 'auth-user-1'
+  }, audience)).toBe(true);
+  expect(isPlatformNoticeForAudience({
+    target_scope: 'barber',
+    target_id: 'barber-1'
+  }, audience)).toBe(true);
+  expect(isPlatformNoticeForAudience({
+    scope: 'barber',
+    target_user_id: 'cortepro'
+  }, audience)).toBe(true);
+  expect(isPlatformNoticeForAudience({
+    scope: 'barber',
+    target_id: 'jose alvarez'
+  }, audience)).toBe(true);
+  expect(isPlatformNoticeForAudience({
+    scope: 'barber',
+    target_id: 'other-barber'
+  }, audience)).toBe(false);
 });
 
 test('activation redemption is refused in safe mode without touching Supabase', async () => {
