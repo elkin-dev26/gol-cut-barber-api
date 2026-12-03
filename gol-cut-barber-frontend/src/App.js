@@ -27,6 +27,7 @@ const localAuthAllowed = !supabaseConfigured && process.env.NODE_ENV !== 'produc
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SELF_MANAGEMENT_TRIAL_MS = 30 * DAY_MS;
 const PROFILE_OVERRIDES_STORAGE_KEY = 'gol_cut_profile_overrides_v1';
+const DEVELOPER_INSPECTION_SESSION_KEY = 'gol_cut_developer_inspection_session';
 
 const readProfileOverrides = () => {
   try {
@@ -323,6 +324,8 @@ export default function App() {
   const [tenantVistaDesarrolladorId, setTenantVistaDesarrolladorId] = useState(null);
   const [perfilVistaDesarrolladorId, setPerfilVistaDesarrolladorId] = useState(null);
   const [barberoVistaDesarrolladorId, setBarberoVistaDesarrolladorId] = useState(null);
+  const [developerInspectionSession, setDeveloperInspectionSession] = useState(null);
+  const isDeveloperInspecting = Boolean(developerInspectionSession);
   const platformSettingsRevision = useRef(0);
   const outOfHoursActivityAt = useRef(0);
 
@@ -830,10 +833,12 @@ export default function App() {
   }, [independentSettingsId, independentSettingsTenantId, independentServices, independentLogo, loadedIndependentSettingsId]);
 
   const exitoLogin = useCallback((userObj) => {
+    sessionStorage.removeItem(DEVELOPER_INSPECTION_SESSION_KEY);
     setUsuarioAutenticado(userObj);
     setTenantVistaDesarrolladorId(null);
     setPerfilVistaDesarrolladorId(null);
     setBarberoVistaDesarrolladorId(null);
+    setDeveloperInspectionSession(null);
     setActiveRole(userObj.role);
     setIsLoginOpen(false);
     setUsernameInput('');
@@ -1452,11 +1457,37 @@ export default function App() {
         if (error) setLoginError('No se pudo cerrar la sesión de forma segura.');
       });
     }
+    sessionStorage.removeItem(DEVELOPER_INSPECTION_SESSION_KEY);
     setUsuarioAutenticado(null);
     setTenantVistaDesarrolladorId(null);
     setPerfilVistaDesarrolladorId(null);
     setBarberoVistaDesarrolladorId(null);
+    setDeveloperInspectionSession(null);
     setActiveRole('cliente');
+  };
+
+  const beginDeveloperInspection = (targetKind, target) => {
+    const inspectionSession = {
+      originalUser: usuarioAutenticado,
+      originalRole: activeRole,
+      targetKind,
+      targetId: target.id,
+      targetName: target.nombreBarberia || target.nombre || target.propietario || target.username || target.id,
+      startedAt: new Date().toISOString()
+    };
+    sessionStorage.setItem(DEVELOPER_INSPECTION_SESSION_KEY, JSON.stringify(inspectionSession));
+    setDeveloperInspectionSession(inspectionSession);
+  };
+
+  const returnToDeveloper = () => {
+    if (!developerInspectionSession) return;
+    sessionStorage.removeItem(DEVELOPER_INSPECTION_SESSION_KEY);
+    setUsuarioAutenticado(developerInspectionSession.originalUser);
+    setTenantVistaDesarrolladorId(null);
+    setPerfilVistaDesarrolladorId(null);
+    setBarberoVistaDesarrolladorId(null);
+    setDeveloperInspectionSession(null);
+    setActiveRole(developerInspectionSession.originalRole || 'superadmin');
   };
 
   const handleCambioSeleccion = (e) => {
@@ -1520,13 +1551,29 @@ export default function App() {
             )}
 
             {usuarioAutenticado ? (
-              <button
-                type="button"
-                onClick={handleCerrarSesion}
-                style={{ backgroundColor: '#881337', color: '#fda4af', border: '1px solid #f43f5e', padding: '6px 10px', borderRadius: '6px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer' }}
-              >
-                Salir ({usuarioAutenticado.nombre.split(' ')[0]})
-              </button>
+              <>
+                {isDeveloperInspecting && (
+                  <>
+                    <span role="status" style={{ color: '#fde68a', fontSize: '10px' }}>
+                      Inspección auditada: {developerInspectionSession.targetName}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={returnToDeveloper}
+                      style={{ backgroundColor: '#1d4ed8', color: '#fff', border: '1px solid #60a5fa', padding: '6px 10px', borderRadius: '6px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer' }}
+                    >
+                      Volver a Desarrollador
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={handleCerrarSesion}
+                  style={{ backgroundColor: '#881337', color: '#fda4af', border: '1px solid #f43f5e', padding: '6px 10px', borderRadius: '6px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer' }}
+                >
+                  Salir ({usuarioAutenticado.nombre.split(' ')[0]})
+                </button>
+              </>
             ) : (
               <button
                 type="button"
@@ -1739,6 +1786,7 @@ export default function App() {
             setTenantVistaDesarrolladorId={setTenantVistaDesarrolladorId}
             setPerfilVistaDesarrolladorId={setPerfilVistaDesarrolladorId}
             setBarberoVistaDesarrolladorId={setBarberoVistaDesarrolladorId}
+            onBeginInspection={beginDeveloperInspection}
             setPlatformSettingsError={setPlatformSettingsError}
           />
         )}
@@ -5058,7 +5106,7 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
   );
 }
 
-function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatformDeveloperConfig, currentTime, citas, setCitas, devConfig, setDevConfig, guardarConfiguracionPlataforma, barberos, setBarberos, tenants, setTenants, perfilesIndependientes, setPerfilesIndependientes, onSaveProfileFields, setActiveRole, setTenantVistaDesarrolladorId, setPerfilVistaDesarrolladorId, setBarberoVistaDesarrolladorId, setPlatformSettingsError, incentivos, setIncentivos, credencialesAdmin, setCredencialesAdmin, superAdminCreds, setSuperAdminCreds }) {
+function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatformDeveloperConfig, currentTime, citas, setCitas, devConfig, setDevConfig, guardarConfiguracionPlataforma, barberos, setBarberos, tenants, setTenants, perfilesIndependientes, setPerfilesIndependientes, onSaveProfileFields, setActiveRole, setTenantVistaDesarrolladorId, setPerfilVistaDesarrolladorId, setBarberoVistaDesarrolladorId, onBeginInspection, setPlatformSettingsError, incentivos, setIncentivos, credencialesAdmin, setCredencialesAdmin, superAdminCreds, setSuperAdminCreds }) {
   const [nombrePlataforma, setNombrePlataforma] = useState(devConfig?.nombrePlataforma || 'GOL CUT BARBER');
   const [whatsapp, setWhatsapp] = useState(devConfig?.whatsappSoporte || '573001234567');
   const [nuevaClaveDesarrollador, setNuevaClaveDesarrollador] = useState('');
@@ -6776,6 +6824,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
 
   const accederTenantTiempoReal = (tenantObj) => {
     alert(`Accediendo en tiempo real a la barbería: ${tenantObj.nombreBarberia}.`);
+    onBeginInspection('tenant', tenantObj);
     setTenantVistaDesarrolladorId(tenantObj.id);
     setPerfilVistaDesarrolladorId(null);
     setBarberoVistaDesarrolladorId(null);
@@ -6784,6 +6833,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
 
   const accederIndependienteTiempoReal = (piObj) => {
     alert(`Accediendo en tiempo real a la barbería independiente de ${piObj.propietario}.`);
+    onBeginInspection('independent', piObj);
     setPerfilVistaDesarrolladorId(piObj.id);
     setTenantVistaDesarrolladorId(null);
     setBarberoVistaDesarrolladorId(null);
@@ -6792,6 +6842,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
 
   const accederBarberoTiempoReal = (barberoObj) => {
     alert(`Accediendo en tiempo real al panel de ${barberoObj.nombre || barberoObj.username || 'barbero'}.`);
+    onBeginInspection('barber', barberoObj);
     setBarberoVistaDesarrolladorId(barberoObj.id);
     setTenantVistaDesarrolladorId(null);
     setPerfilVistaDesarrolladorId(null);

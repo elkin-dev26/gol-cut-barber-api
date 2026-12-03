@@ -5,6 +5,7 @@ const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboar
 
 beforeEach(() => {
   localStorage.clear();
+  sessionStorage.clear();
   jest.spyOn(window, 'alert').mockImplementation(() => {});
 });
 
@@ -153,6 +154,19 @@ test('el desarrollador puede abrir la sede específica seleccionada para reparar
   render(<App />);
   iniciarSesion('elkin-dev26', 'elkin2026');
   fireEvent.click(screen.getAllByRole('button', { name: 'Entrar' })[1]);
+  expect(screen.getByRole('button', { name: 'Volver a Desarrollador' })).toBeInTheDocument();
+  expect(screen.getByRole('status')).toHaveTextContent(/Inspección auditada: Sede Dos/);
+  expect(JSON.parse(sessionStorage.getItem('gol_cut_developer_inspection_session'))).toMatchObject({
+    originalUser: { role: 'superadmin' },
+    originalRole: 'superadmin',
+    targetKind: 'tenant',
+    targetId: 't2'
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Volver a Desarrollador' }));
+
+  expect(screen.getByRole('heading', { name: /Consola Desarrollador/ })).toBeInTheDocument();
+  expect(sessionStorage.getItem('gol_cut_developer_inspection_session')).toBeNull();
+  fireEvent.click(screen.getAllByRole('button', { name: 'Entrar' })[1]);
   fireEvent.click(screen.getByRole('button', { name: 'Ajustes & Tiempos' }));
 
   expect(screen.getByRole('heading', { name: 'Credenciales de Administrador (Sede Dos)' })).toBeInTheDocument();
@@ -201,6 +215,40 @@ test('el desarrollador entra al panel del barbero vinculado y ve solo sus citas 
   expect(screen.queryByText('Cliente de otro barbero')).not.toBeInTheDocument();
   expect(screen.getByText(/Insumo del barbero elegido/)).toBeInTheDocument();
   expect(screen.queryByText(/Insumo de otro perfil/)).not.toBeInTheDocument();
+  expect(JSON.parse(sessionStorage.getItem('gol_cut_developer_inspection_session'))).toMatchObject({
+    originalUser: { role: 'superadmin' },
+    targetKind: 'barber',
+    targetId: 'barber-target'
+  });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Volver a Desarrollador' }));
+  expect(screen.getByRole('heading', { name: /Consola Desarrollador/ })).toBeInTheDocument();
+});
+
+test('el desarrollador puede volver directamente desde la cuenta independiente inspeccionada', () => {
+  localStorage.setItem('gol_cut_perfiles_independientes', JSON.stringify([{
+    id: 'independent-target',
+    nombreBarberia: 'Perfil Independiente Específico',
+    propietario: 'Barbero Independiente',
+    estadoLicencia: 'Activa',
+    isIndefinite: true,
+    serviciosPropios: []
+  }]));
+
+  render(<App />);
+  iniciarSesion('elkin-dev26', 'elkin2026');
+  const independentRow = screen.getAllByRole('row', { name: /Perfil Independiente Específico/ })
+    .find(row => within(row).queryByRole('button', { name: 'Entrar' }));
+  fireEvent.click(within(independentRow).getByRole('button', { name: 'Entrar' }));
+
+  expect(screen.getByRole('button', { name: 'Volver a Desarrollador' })).toBeInTheDocument();
+  expect(JSON.parse(sessionStorage.getItem('gol_cut_developer_inspection_session'))).toMatchObject({
+    originalUser: { role: 'superadmin' },
+    targetKind: 'independent',
+    targetId: 'independent-target'
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Volver a Desarrollador' }));
+  expect(screen.getByRole('heading', { name: /Consola Desarrollador/ })).toBeInTheDocument();
 });
 
 test('bloquea el panel de una sede pausada y conserva solo la activación por WhatsApp', () => {
