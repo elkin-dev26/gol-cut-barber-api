@@ -46,6 +46,7 @@ const renderTable = (props = {}) => render(
     onHardDelete={jest.fn()}
     onViewTenant={jest.fn()}
     onViewIndependent={jest.fn()}
+    onViewBarber={jest.fn()}
     {...props}
   />
 );
@@ -371,6 +372,35 @@ test('Ver opens the selected account inspection instead of entering its panel', 
   expect(await screen.findByRole('dialog', { name: /Inspección: Barbero Uno/ })).toBeInTheDocument();
   expect(onViewTenant).not.toHaveBeenCalled();
   expect(screen.getByRole('alert')).toHaveTextContent(/requiere una conexión configurada con Supabase/i);
+});
+
+test('Entrar routes linked barbers, venue admins, and independent profiles to their respective views', () => {
+  const onViewBarber = jest.fn();
+  const onViewTenant = jest.fn();
+  const onViewIndependent = jest.fn();
+  const independentProfile = {
+    id: 'independent-1',
+    nombre: 'Barbero Independiente',
+    propietario: 'Barbero Independiente',
+    estadoLicencia: 'Activa',
+    isIndefinite: true
+  };
+  renderTable({
+    independentProfiles: [independentProfile],
+    onViewBarber,
+    onViewTenant,
+    onViewIndependent
+  });
+
+  fireEvent.click(within(screen.getByRole('row', { name: /Barbero Uno/ })).getByRole('button', { name: 'Entrar' }));
+  fireEvent.click(within(screen.getByRole('row', { name: /Administrador de barbería/ })).getByRole('button', { name: 'Entrar' }));
+  const independentAccountRow = screen.getAllByRole('row', { name: /Barbero Independiente/ })
+    .find(row => within(row).queryByRole('button', { name: 'Entrar' }));
+  fireEvent.click(within(independentAccountRow).getByRole('button', { name: 'Entrar' }));
+
+  expect(onViewBarber).toHaveBeenCalledWith(expect.objectContaining({ id: 'barber-1', sedeId: 'shop-1' }));
+  expect(onViewTenant).toHaveBeenCalledWith(expect.objectContaining({ id: 'shop-1' }));
+  expect(onViewIndependent).toHaveBeenCalledWith(expect.objectContaining({ id: 'independent-1' }));
 });
 
 test('developer can toggle the production shield from global accounts', () => {

@@ -107,6 +107,7 @@ export default function DeveloperGlobalAccounts({
   onHardDelete,
   onViewTenant,
   onViewIndependent,
+  onViewBarber,
   productionShieldEnabled,
   onToggleProductionShield,
   shieldSaving,
@@ -716,9 +717,15 @@ export default function DeveloperGlobalAccounts({
                     </button>
                     <button
                       type="button"
-                      onClick={() => account.kind === 'independent'
-                        ? onViewIndependent(account.source)
-                        : onViewTenant(account.kind === 'barber' ? account.tenant : account.source)}
+                      onClick={() => {
+                        if (account.kind === 'barber') {
+                          onViewBarber(account.source);
+                        } else if (account.kind === 'independent') {
+                          onViewIndependent(account.source);
+                        } else {
+                          onViewTenant(account.source);
+                        }
+                      }}
                       disabled={account.kind === 'barber' && !account.tenant}
                       style={{ backgroundColor: '#334155', color: '#fff', border: 0, padding: '5px 7px', borderRadius: '5px', cursor: 'pointer' }}
                     >

@@ -322,6 +322,7 @@ export default function App() {
   const [currentTime, setCurrentTime] = useState(Date.now());
   const [tenantVistaDesarrolladorId, setTenantVistaDesarrolladorId] = useState(null);
   const [perfilVistaDesarrolladorId, setPerfilVistaDesarrolladorId] = useState(null);
+  const [barberoVistaDesarrolladorId, setBarberoVistaDesarrolladorId] = useState(null);
   const platformSettingsRevision = useRef(0);
   const outOfHoursActivityAt = useRef(0);
 
@@ -732,6 +733,11 @@ export default function App() {
   const barberoSesionActual = usuarioAutenticado?.barberoObj
     ? barberos.find(barber => barber.id === usuarioAutenticado.barberoObj.id) || usuarioAutenticado.barberoObj
     : null;
+  const barberoVistaDesarrollador = isDeveloperView
+    ? barberos.find(barber => barber.id === barberoVistaDesarrolladorId)
+    : null;
+  const barberoParaVista = barberoVistaDesarrollador || barberoSesionActual || barberos[0];
+  const sedeBarberoParaVista = tenants.find(tenant => tenant.id === barberoParaVista?.sedeId) || tenantPrincipal;
   const perfilIndependienteSesionActual = usuarioAutenticado?.perfilIndepObj
     ? perfilesIndependientes.find(profile => profile.id === usuarioAutenticado.perfilIndepObj.id) || usuarioAutenticado.perfilIndepObj
     : null;
@@ -827,6 +833,7 @@ export default function App() {
     setUsuarioAutenticado(userObj);
     setTenantVistaDesarrolladorId(null);
     setPerfilVistaDesarrolladorId(null);
+    setBarberoVistaDesarrolladorId(null);
     setActiveRole(userObj.role);
     setIsLoginOpen(false);
     setUsernameInput('');
@@ -1448,6 +1455,7 @@ export default function App() {
     setUsuarioAutenticado(null);
     setTenantVistaDesarrolladorId(null);
     setPerfilVistaDesarrolladorId(null);
+    setBarberoVistaDesarrolladorId(null);
     setActiveRole('cliente');
   };
 
@@ -1599,7 +1607,7 @@ export default function App() {
 
         {activeRole === 'barbero' && (
           <VistaBarbero
-            barberoActual={barberoSesionActual || barberos[0]}
+            barberoActual={barberoParaVista}
             citas={citas} 
             onCrearCita={crearCitaDesdePanel}
             onActualizarCita={actualizarCitaPersistida}
@@ -1610,9 +1618,9 @@ export default function App() {
             platformDeveloperConfig={platformDeveloperConfig}
             onRedeemSubscription={redeemAccountSubscription}
             renewalTarget={renewalTarget}
-            licenciaVencida={cuentaBloqueada({ ...sedeBarberoAutenticado, accessDisabled: false })}
-            uiMode={sedeBarberoAutenticado?.uiMode || 'full'}
-            outOfHoursPaused={Boolean(barberoSesionActual?.outOfHoursPaused)}
+            licenciaVencida={isDeveloperView ? false : cuentaBloqueada({ ...sedeBarberoParaVista, accessDisabled: false })}
+            uiMode={sedeBarberoParaVista?.uiMode || 'full'}
+            outOfHoursPaused={isDeveloperView ? false : Boolean(barberoSesionActual?.outOfHoursPaused)}
             independentWarningUntil={independentWarningUntil}
             currentTime={currentTime}
             onSaveProfileFields={persistUserProfileFields}
@@ -1730,6 +1738,7 @@ export default function App() {
             setSuperAdminCreds={setSuperAdminCreds}
             setTenantVistaDesarrolladorId={setTenantVistaDesarrolladorId}
             setPerfilVistaDesarrolladorId={setPerfilVistaDesarrolladorId}
+            setBarberoVistaDesarrolladorId={setBarberoVistaDesarrolladorId}
             setPlatformSettingsError={setPlatformSettingsError}
           />
         )}
@@ -5049,7 +5058,7 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
   );
 }
 
-function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatformDeveloperConfig, currentTime, citas, setCitas, devConfig, setDevConfig, guardarConfiguracionPlataforma, barberos, setBarberos, tenants, setTenants, perfilesIndependientes, setPerfilesIndependientes, onSaveProfileFields, setActiveRole, setTenantVistaDesarrolladorId, setPerfilVistaDesarrolladorId, setPlatformSettingsError, incentivos, setIncentivos, credencialesAdmin, setCredencialesAdmin, superAdminCreds, setSuperAdminCreds }) {
+function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatformDeveloperConfig, currentTime, citas, setCitas, devConfig, setDevConfig, guardarConfiguracionPlataforma, barberos, setBarberos, tenants, setTenants, perfilesIndependientes, setPerfilesIndependientes, onSaveProfileFields, setActiveRole, setTenantVistaDesarrolladorId, setPerfilVistaDesarrolladorId, setBarberoVistaDesarrolladorId, setPlatformSettingsError, incentivos, setIncentivos, credencialesAdmin, setCredencialesAdmin, superAdminCreds, setSuperAdminCreds }) {
   const [nombrePlataforma, setNombrePlataforma] = useState(devConfig?.nombrePlataforma || 'GOL CUT BARBER');
   const [whatsapp, setWhatsapp] = useState(devConfig?.whatsappSoporte || '573001234567');
   const [nuevaClaveDesarrollador, setNuevaClaveDesarrollador] = useState('');
@@ -6769,6 +6778,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     alert(`Accediendo en tiempo real a la barbería: ${tenantObj.nombreBarberia}.`);
     setTenantVistaDesarrolladorId(tenantObj.id);
     setPerfilVistaDesarrolladorId(null);
+    setBarberoVistaDesarrolladorId(null);
     setActiveRole('admin');
   };
 
@@ -6776,7 +6786,16 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     alert(`Accediendo en tiempo real a la barbería independiente de ${piObj.propietario}.`);
     setPerfilVistaDesarrolladorId(piObj.id);
     setTenantVistaDesarrolladorId(null);
+    setBarberoVistaDesarrolladorId(null);
     setActiveRole('barbero_independiente');
+  };
+
+  const accederBarberoTiempoReal = (barberoObj) => {
+    alert(`Accediendo en tiempo real al panel de ${barberoObj.nombre || barberoObj.username || 'barbero'}.`);
+    setBarberoVistaDesarrolladorId(barberoObj.id);
+    setTenantVistaDesarrolladorId(null);
+    setPerfilVistaDesarrolladorId(null);
+    setActiveRole('barbero');
   };
 
   const redeemCode = async (event) => {
@@ -7281,6 +7300,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
         onHardDelete={handleHardDeleteAccount}
         onViewTenant={accederTenantTiempoReal}
         onViewIndependent={accederIndependienteTiempoReal}
+        onViewBarber={accederBarberoTiempoReal}
         productionShieldEnabled={systemSettings.production_shield_enabled}
         onToggleProductionShield={supabaseConfigured && !systemSettingsLoading ? handleToggleProductionShield : null}
         shieldSaving={systemSettingsSaving}

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import App from './App';
 
 const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
@@ -156,6 +156,51 @@ test('el desarrollador puede abrir la sede específica seleccionada para reparar
   fireEvent.click(screen.getByRole('button', { name: 'Ajustes & Tiempos' }));
 
   expect(screen.getByRole('heading', { name: 'Credenciales de Administrador (Sede Dos)' })).toBeInTheDocument();
+});
+
+test('el desarrollador entra al panel del barbero vinculado y ve solo sus citas e insumos', () => {
+  localStorage.setItem('gol_cut_tenants', JSON.stringify([
+    { id: 't1', nombreBarberia: 'Sede Uno', estadoLicencia: 'Activa', isIndefinite: true },
+    { id: 't2', nombreBarberia: 'Sede Dos', estadoLicencia: 'Activa', isIndefinite: true }
+  ]));
+  localStorage.setItem('gol_cut_barberos', JSON.stringify([
+    {
+      id: 'barber-other',
+      nombre: 'Otro Barbero',
+      sedeId: 't1',
+      isIndefinite: true,
+      barberSelfManagement: { enabled: true, paused: true, remainingMs: 1000 },
+      barberSupplies: [{ id: 'supply-other', name: 'Insumo de otro perfil', price: 5000 }]
+    },
+    {
+      id: 'barber-target',
+      nombre: 'Barbero Específico',
+      sedeId: 't2',
+      isIndefinite: true,
+      barberSelfManagement: { enabled: true, paused: true, remainingMs: 1000 },
+      barberSupplies: [{ id: 'supply-target', name: 'Insumo del barbero elegido', price: 8000 }]
+    }
+  ]));
+  localStorage.setItem('gol_cut_profile_overrides_v1', JSON.stringify({
+    'barber-target': { barber_self_management_data: { introSeen: true, paysChair: 'no' } }
+  }));
+  localStorage.setItem('gol_cut_citas_mes', JSON.stringify([
+    { id: 'appointment-other', bookingEntityId: 'barber-other', cliente: 'Cliente de otro barbero', estado: 'pendiente' },
+    { id: 'appointment-target', bookingEntityId: 'barber-target', cliente: 'Cliente del barbero elegido', estado: 'pendiente' }
+  ]));
+  localStorage.setItem('gol_cut_last_reset', String(Date.now()));
+
+  render(<App />);
+  iniciarSesion('elkin-dev26', 'elkin2026');
+  const barberRow = screen.getByRole('row', { name: /Barbero Específico/ });
+  fireEvent.click(within(barberRow).getByRole('button', { name: 'Entrar' }));
+
+  expect(screen.getByRole('heading', { name: 'Panel Barbero - Barbero Específico' })).toBeInTheDocument();
+  expect(screen.getByText(/Sede: Sede Dos/)).toBeInTheDocument();
+  expect(screen.getByText('Cliente del barbero elegido')).toBeInTheDocument();
+  expect(screen.queryByText('Cliente de otro barbero')).not.toBeInTheDocument();
+  expect(screen.getByText(/Insumo del barbero elegido/)).toBeInTheDocument();
+  expect(screen.queryByText(/Insumo de otro perfil/)).not.toBeInTheDocument();
 });
 
 test('bloquea el panel de una sede pausada y conserva solo la activación por WhatsApp', () => {
