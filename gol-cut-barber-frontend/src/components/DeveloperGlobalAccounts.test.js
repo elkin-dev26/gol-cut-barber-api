@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import DeveloperGlobalAccounts from './DeveloperGlobalAccounts';
 
 const now = new Date(2026, 10, 23, 12).getTime();
@@ -58,6 +58,166 @@ test('developer accounts show monthly appointment counts and completed revenue',
   expect(barberRow).toHaveTextContent('2');
   expect(barberRow).toHaveTextContent(/25\.000/);
   expect(barberRow).toHaveTextContent('Sede Central');
+});
+
+test('developer supply breakdown filters by month and estimates wholesale savings and profit', () => {
+  renderTable({
+    tenants: [{
+      ...tenants[0],
+      barberSupplies: [{
+        id: 'shop-supply',
+        name: 'Capa',
+        category: 'Protección',
+        quantity: 1,
+        unitPrice: 8000,
+        purchasedAt: '2026-11-18'
+      }]
+    }],
+    barbers: [{
+      ...barbers[0],
+      barberSupplies: [{
+        id: 'barber-supply',
+        name: 'Pomada',
+        category: 'Styling',
+        quantity: 2,
+        unitPrice: 10000,
+        purchasedAt: '2026-11-12'
+      }]
+    }],
+    independentProfiles: [{
+      id: 'independent-1',
+      nombreBarberia: 'Perfil Solista',
+      propietario: 'Barbero Solista',
+      estadoLicencia: 'Activa',
+      sedeId: 'independent-1',
+      barberSupplies: [{
+        id: 'independent-supply',
+        name: 'Aceite',
+        category: 'Máquina',
+        price: 5000,
+        purchasedAt: '2026-11-20'
+      }]
+    }]
+  });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Desglose de Insumos y Margen Mayorista' }));
+
+  expect(screen.getByText('Gasto mensual total de la plataforma')).toBeInTheDocument();
+  expect(screen.getByText('Capa')).toBeInTheDocument();
+  expect(screen.getByText('Pomada')).toBeInTheDocument();
+  expect(screen.getByText('Aceite')).toBeInTheDocument();
+  expect(screen.getByText(/33\.000/)).toBeInTheDocument();
+  expect(screen.getAllByText('Sede Central').length).toBeGreaterThan(0);
+  expect(screen.getAllByText('Perfil Solista').length).toBeGreaterThan(0);
+
+  fireEvent.change(screen.getByLabelText('Mes del desglose de insumos'), {
+    target: { value: '2026-10' }
+  });
+  expect(screen.getByText('No hay compras registradas para este mes.')).toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText('Mes del desglose de insumos'), {
+    target: { value: '2026-11' }
+  });
+  fireEvent.change(screen.getByRole('spinbutton', { name: 'Costo mayorista unitario COP' }), {
+    target: { value: '6000' }
+  });
+  fireEvent.change(screen.getByRole('spinbutton', { name: 'Precio sugerido de venta COP' }), {
+    target: { value: '7000' }
+  });
+
+  expect(screen.getByLabelText('Ahorro estimado del usuario')).toHaveTextContent('5.000');
+  expect(screen.getByLabelText('Ganancia potencial estimada del desarrollador')).toHaveTextContent('4.000');
+});
+
+test('supply intelligence filters day, month, and all-time purchases by barber account', () => {
+  const adminSupply = {
+    id: 'admin-supply',
+    name: 'Capa',
+    category: 'Protección',
+    quantity: 1,
+    price: 4000,
+    purchasedAt: '2026-11-18'
+  };
+  renderTable({
+    tenants: [{
+      ...tenants[0],
+      barberSupplies: [adminSupply]
+    }],
+    barbers: [
+      {
+        ...barbers[0],
+        barberSupplies: [{
+          id: 'barber-supply',
+          name: 'Pomada',
+          category: 'Styling',
+          quantity: 2,
+          unitPrice: 10000,
+          purchasedAt: '2026-11-12'
+        }]
+      },
+      {
+        id: 'admin-barber',
+        nombre: 'Admin Atiende',
+        sedeId: 'shop-1',
+        authUserId: 'admin-user',
+        esBarberoAdministrador: true,
+        barberSupplies: [adminSupply]
+      }
+    ],
+    independentProfiles: [{
+      id: 'independent-1',
+      nombreBarberia: 'Perfil Solista',
+      propietario: 'Barbero Solista',
+      estadoLicencia: 'Activa',
+      sedeId: 'independent-1',
+      barberSupplies: [{
+        id: 'independent-supply',
+        name: 'Aceite',
+        quantity: 1,
+        price: 5000,
+        purchasedAt: '2026-10-20'
+      }]
+    }]
+  });
+
+  fireEvent.click(screen.getByRole('button', { name: 'Inteligencia Agregada de Insumos (Consumo de Red)' }));
+
+  expect(screen.getByText(/24\.000/)).toBeInTheDocument();
+  expect(screen.getByText(/Administrador · Barbero de sede/)).toBeInTheDocument();
+  expect(screen.getByText('2026-11-12')).toBeInTheDocument();
+  expect(screen.getByText('2026-11-18')).toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText('Periodo de inteligencia de insumos'), {
+    target: { value: 'day' }
+  });
+  fireEvent.change(screen.getByLabelText('Día de inteligencia de insumos'), {
+    target: { value: '2026-11-18' }
+  });
+  expect(screen.getAllByText(/4\.000/).length).toBeGreaterThan(0);
+
+  fireEvent.change(screen.getByLabelText('Periodo de inteligencia de insumos'), {
+    target: { value: 'all_time' }
+  });
+  expect(screen.getByText(/29\.000/)).toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText('Periodo de inteligencia de insumos'), {
+    target: { value: 'month' }
+  });
+  fireEvent.change(screen.getByLabelText('Mes de inteligencia de insumos'), {
+    target: { value: '2026-10' }
+  });
+  expect(screen.getAllByText(/5\.000/).length).toBeGreaterThan(0);
+  fireEvent.change(screen.getByLabelText('Mes de inteligencia de insumos'), {
+    target: { value: '2026-11' }
+  });
+  fireEvent.change(screen.getByLabelText('Precio proveedor COP Barbero Uno Pomada'), {
+    target: { value: '8000' }
+  });
+  fireEvent.change(screen.getByLabelText('Precio sugerido COP Barbero Uno Pomada'), {
+    target: { value: '9000' }
+  });
+  expect(screen.getByLabelText('Ahorro estimado Barbero Uno Pomada')).toHaveTextContent('2.000');
+  expect(screen.getByLabelText('Margen estimado desarrollador Barbero Uno Pomada')).toHaveTextContent('2.000');
 });
 
 test('filter finds accounts by linked site', () => {
@@ -241,13 +401,11 @@ test('developer exemption control applies to shops and independent profiles, not
   const independentExemption = screen.getByRole('checkbox', { name: 'Exento de corte automático para Perfil Solista' });
   expect(screen.queryByRole('checkbox', { name: 'Exento de corte automático para Barbero Uno' })).not.toBeInTheDocument();
 
-  await act(async () => {
-    fireEvent.click(independentExemption);
-    await Promise.resolve();
-  });
+  fireEvent.click(independentExemption);
   await waitFor(() => expect(onToggleAutoExpirationExempt).toHaveBeenCalledWith(
     expect.objectContaining({ kind: 'independent', id: 'indep-1' }),
     true
   ));
+  await waitFor(() => expect(independentExemption).not.toBeDisabled());
   expect(shopExemption).not.toBeChecked();
 });

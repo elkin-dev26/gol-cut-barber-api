@@ -1109,6 +1109,9 @@ export default function App() {
     const profilesByUserId = new Map((staffProfiles || []).map(item => [item.id, item]));
     const mapTenant = (tenant) => {
       const adminProfile = (staffProfiles || []).find(item => item.role === 'admin' && item.tenant_id === tenant.id);
+      const adminLocalProfile = adminProfile?.id
+        ? readProfileOverrides()[adminProfile.id] || {}
+        : {};
       const tenantEntitySettings = (entityRows || []).find(item => item.tenant_id === tenant.id && item.entity_type === 'barber');
       const lastActiveAt = adminProfile?.id === profile.id
         ? activityResult.lastActiveAt
@@ -1137,6 +1140,11 @@ export default function App() {
         globalTimer: { ...TURNOS_DISPONIBLES },
         bookingBlackouts: tenant.booking_blackouts || [],
         logo: tenant.app_settings?.logo || '',
+        barberSupplies: adminProfile?.barber_supplies
+          ?? adminLocalProfile.barber_supplies
+          ?? tenant.barber_supplies
+          ?? tenant.barberSupplies
+          ?? [],
         authUserId: adminProfile?.id,
         accessDisabled: Boolean(adminProfile?.disabled_at),
         showPlanInfo: adminProfile?.show_plan_info ?? tenantEntitySettings?.show_plan_info ?? false,
@@ -1172,7 +1180,11 @@ export default function App() {
         showChairRent: Boolean(staff?.show_chair_rent ?? localProfile.show_chair_rent ?? false),
         chairRentType: staff?.chair_rent_type ?? localProfile.chair_rent_type ?? 'monthly',
         chairRentValue: Number(staff?.chair_rent_value ?? localProfile.chair_rent_value) || 0,
-        barberSupplies: staff?.barber_supplies ?? localProfile.barber_supplies ?? [],
+        barberSupplies: staff?.barber_supplies
+          ?? staff?.barberSupplies
+          ?? localProfile.barber_supplies
+          ?? localProfile.barberSupplies
+          ?? [],
         personalGoals: staff?.personal_goals ?? localProfile.personal_goals ?? [],
         barberSelfManagement: localProfile.barber_self_management || staff?.barber_self_management || null,
         showPlanInfo: staff?.show_plan_info ?? entity.show_plan_info ?? false,

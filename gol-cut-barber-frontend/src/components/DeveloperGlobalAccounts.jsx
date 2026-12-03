@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import SubscriptionPlanSelector, { defaultSubscriptionPlan } from './SubscriptionPlanSelector';
 import AccountInspectionPanel from './AccountInspectionPanel';
-import { aggregateSupplyConsumption } from '../platformDeveloperLogic';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const currencyFormatter = new Intl.NumberFormat('es-CO', {
@@ -121,8 +120,15 @@ export default function DeveloperGlobalAccounts({
   const [membershipOverrides, setMembershipOverrides] = useState({});
   const [selectedAccount, setSelectedAccount] = useState(null);
   const [annualIncreasePercent, setAnnualIncreasePercent] = useState('0');
-  const [supplyPeriod, setSupplyPeriod] = useState('current_month');
+  const [supplyPeriod, setSupplyPeriod] = useState('month');
+  const [supplySelectedDay, setSupplySelectedDay] = useState(() => localDateKey(new Date(currentTime)));
+  const [supplySelectedMonth, setSupplySelectedMonth] = useState(() => monthKeyFor(currentTime));
+  const [supplyItemPriceOverrides, setSupplyItemPriceOverrides] = useState({});
   const [supplyIntelligenceExpanded, setSupplyIntelligenceExpanded] = useState(false);
+  const [supplyBreakdownExpanded, setSupplyBreakdownExpanded] = useState(false);
+  const [supplyMonth, setSupplyMonth] = useState(() => monthKeyFor(currentTime));
+  const [wholesaleUnitCost, setWholesaleUnitCost] = useState('');
+  const [suggestedSalePrice, setSuggestedSalePrice] = useState('');
 
   const accounts = useMemo(() => {
     const now = currentTime;
@@ -249,13 +255,218 @@ export default function DeveloperGlobalAccounts({
   const safeAnnualIncrease = Number.isFinite(annualIncrease) && annualIncrease >= 0 ? annualIncrease : 0;
   const projectedMonthlySubscriptionRevenue = currentMonthlySubscriptionRevenue * (1 + safeAnnualIncrease / 100);
   const projectedAnnualSubscriptionRevenue = projectedMonthlySubscriptionRevenue * 12;
-  const activeSupplyProfiles = useMemo(() => accounts
-    .filter(account => ['barber', 'independent'].includes(account.kind) && account.active)
-    .map(account => ({ ...account.source, id: account.id })), [accounts]);
-  const supplyIntelligence = useMemo(() => aggregateSupplyConsumption(activeSupplyProfiles, {
-    period: supplyPeriod,
-    now: currentTime
-  }), [activeSupplyProfiles, supplyPeriod, currentTime]);
+  const supplyIntelligence = useMemo(() => {
+    const barberUserIds = new Set(accounts
+      .filter(account => account.kind === 'barber')
+      .map(account => account.userId)
+      .filter(Boolean));
+    const accountGroups = new Map();
+    const networkItems = new Map();
+    let totalSpent = 0;
+    let totalQuantity = 0;
+
+    accounts.forEach(account => {
+      if (account.kind === 'tenant' && account.userId && barberUserIds.has(account.userId)) return;
+      const role = account.kind === 'barber'
+        ? account.source?.esBarberoAdministrador ? 'Administrador · Barbero de sede' : 'Barbero de sede'
+        : account.kind === 'independent' ? 'Barbero independiente' : 'Administrador de sede';
+      const group = {
+        key: account.key,
+        name: account.name,
+        role,
+        location: account.location,
+        totalSpent: 0,
+        totalQuantity: 0,
+        items: new Map()
+      };
+      const supplies = Array.isArray(account.source?.barberSupplies)
+        ? account.source.barberSupplies
+        : Array.isArray(account.source?.barber_supplies)
+          ? account.source.barber_supplies
+          : [];
+
+      supplies.forEach((supply, index) => {
+        const purchaseDate = String(supply?.purchasedAt || supply?.purchased_at || supply?.date || '').slice(0, 10);
+        if (supplyPeriod === 'day' && purchaseDate !== supplySelectedDay) return;
+        if (supplyPeriod === 'month' && purchaseDate.slice(0, 7) !== supplySelectedMonth) return;
+
+        const rawQuantity = supply?.quantity ?? supply?.cantidad ?? supply?.qty;
+        const quantity = rawQuantity === undefined || rawQuantity === null || rawQuantity === ''
+          ? 1
+          : Number(rawQuantity);
+        const rawUnitPrice = supply?.unitPrice ?? supply?.unit_price ?? supply?.price ?? supply?.precio;
+        const rawTotal = supply?.totalPrice ?? supply?.total_price;
+        const explicitTotal = rawTotal !== undefined && rawTotal !== null && rawTotal !== ''
+          ? Number(rawTotal)
+          : null;
+        const suppliedUnitPrice = rawUnitPrice !== undefined && rawUnitPrice !== null && rawUnitPrice !== ''
+          ? Number(rawUnitPrice)
+          : null;
+        const unitPrice = suppliedUnitPrice ?? (
+          explicitTotal !== null && quantity > 0 ? explicitTotal / quantity : NaN
+        );
+        const subtotal = explicitTotal ?? unitPrice * quantity;
+        if (!Number.isFinite(quantity) || quantity <= 0
+          || !Number.isFinite(unitPrice) || unitPrice < 0
+          || !Number.isFinite(subtotal) || subtotal < 0
+        ) return;
+
+        const name = String(supply?.name || supply?.nombre || supply?.product_name || 'Insumo sin nombre').trim();
+        const category = String(supply?.category || supply?.categoria || supply?.category_name || 'Sin categoría').trim();
+        const itemKey = `${category.toLocaleLowerCase('es')}:${name.toLocaleLowerCase('es')}`;
+        const item = group.items.get(itemKey) || {
+          key: `${account.key}:${itemKey}`,
+          name,
+          category,
+          quantity: 0,
+          totalSpent: 0,
+          purchases: []
+        };
+        const purchase = {
+          key: supply?.id || `${account.key}:${purchaseDate}:${index}`,
+          date: purchaseDate || 'Sin fecha',
+          quantity,
+          unitPrice,
+          subtotal
+        };
+        item.quantity += quantity;
+        item.totalSpent += subtotal;
+        item.purchases.push(purchase);
+        group.items.set(itemKey, item);
+        group.totalSpent += subtotal;
+        group.totalQuantity += quantity;
+        totalSpent += subtotal;
+        totalQuantity += quantity;
+
+        const networkItem = networkItems.get(itemKey) || {
+          name,
+          category,
+          quantity: 0,
+          totalSpent: 0
+        };
+        networkItem.quantity += quantity;
+        networkItem.totalSpent += subtotal;
+        networkItems.set(itemKey, networkItem);
+      });
+
+      accountGroups.set(account.key, group);
+    });
+
+    const reportAccounts = [...accountGroups.values()]
+      .map(account => ({
+        ...account,
+        items: [...account.items.values()].sort((left, right) => left.name.localeCompare(right.name, 'es'))
+      }))
+      .sort((left, right) => left.name.localeCompare(right.name, 'es'));
+    const reportingAccounts = reportAccounts.filter(account => account.items.length).length;
+    const itemRanking = [...networkItems.values()]
+      .map(item => ({
+        ...item,
+        averagePriceCop: item.quantity ? item.totalSpent / item.quantity : 0
+      }))
+      .sort((left, right) => right.quantity - left.quantity || right.totalSpent - left.totalSpent);
+
+    return {
+      accounts: reportAccounts,
+      totalSpent,
+      totalQuantity,
+      averageTicket: reportingAccounts ? totalSpent / reportingAccounts : 0,
+      reportingAccounts,
+      itemRanking
+    };
+  }, [accounts, supplyPeriod, supplySelectedDay, supplySelectedMonth]);
+  const updateSupplyItemPrice = (itemKey, field, value) => {
+    setSupplyItemPriceOverrides(current => ({
+      ...current,
+      [itemKey]: {
+        ...(current[itemKey] || {}),
+        [field]: value
+      }
+    }));
+  };
+  const supplyBreakdown = useMemo(() => {
+    const barberUserIds = new Set(accounts
+      .filter(account => account.kind === 'barber')
+      .map(account => account.userId)
+      .filter(Boolean));
+    const groups = new Map();
+    let totalQuantity = 0;
+    let totalSpent = 0;
+
+    accounts.forEach(account => {
+      if (account.kind === 'tenant' && account.userId && barberUserIds.has(account.userId)) return;
+      const supplies = Array.isArray(account.source?.barberSupplies)
+        ? account.source.barberSupplies
+        : Array.isArray(account.source?.barber_supplies)
+          ? account.source.barber_supplies
+          : [];
+      supplies.forEach((supply, index) => {
+        const purchaseDate = String(supply?.purchasedAt || supply?.purchased_at || supply?.date || '').slice(0, 10);
+        if (purchaseDate.slice(0, 7) !== supplyMonth) return;
+
+        const rawQuantity = supply?.quantity ?? supply?.cantidad ?? supply?.qty;
+        const quantity = rawQuantity === undefined || rawQuantity === null || rawQuantity === ''
+          ? 1
+          : Number(rawQuantity);
+        const rawUnitPrice = supply?.unitPrice ?? supply?.unit_price ?? supply?.price ?? supply?.precio;
+        const rawTotal = supply?.totalPrice ?? supply?.total_price;
+        const explicitTotal = rawTotal !== undefined && rawTotal !== null && rawTotal !== ''
+          ? Number(rawTotal)
+          : null;
+        const suppliedUnitPrice = rawUnitPrice !== undefined && rawUnitPrice !== null && rawUnitPrice !== ''
+          ? Number(rawUnitPrice)
+          : null;
+        const unitPrice = suppliedUnitPrice ?? (
+          explicitTotal !== null && quantity > 0 ? explicitTotal / quantity : NaN
+        );
+        const subtotal = explicitTotal ?? unitPrice * quantity;
+        if (!Number.isFinite(quantity) || quantity <= 0
+          || !Number.isFinite(unitPrice) || unitPrice < 0
+          || !Number.isFinite(subtotal) || subtotal < 0
+        ) return;
+
+        const group = groups.get(account.key) || {
+          key: account.key,
+          name: account.name,
+          role: account.role,
+          location: account.location,
+          totalSpent: 0,
+          items: []
+        };
+        group.totalSpent += subtotal;
+        group.items.push({
+          key: supply?.id || `${account.key}:${purchaseDate}:${index}`,
+          name: String(supply?.name || supply?.nombre || supply?.product_name || 'Insumo sin nombre').trim(),
+          category: String(supply?.category || supply?.categoria || supply?.category_name || 'Sin categoría').trim(),
+          quantity,
+          unitPrice,
+          subtotal
+        });
+        groups.set(account.key, group);
+        totalQuantity += quantity;
+        totalSpent += subtotal;
+      });
+    });
+
+    return {
+      accounts: [...groups.values()].sort((left, right) => left.name.localeCompare(right.name, 'es')),
+      totalQuantity,
+      totalSpent,
+      averageUnitPrice: totalQuantity ? totalSpent / totalQuantity : 0
+    };
+  }, [accounts, supplyMonth]);
+  const wholesaleCostValue = wholesaleUnitCost.trim() === '' ? null : Number(wholesaleUnitCost);
+  const suggestedSaleValue = suggestedSalePrice.trim() === '' ? null : Number(suggestedSalePrice);
+  const hasValidSimulatorPrices = Number.isFinite(wholesaleCostValue)
+    && wholesaleCostValue >= 0
+    && Number.isFinite(suggestedSaleValue)
+    && suggestedSaleValue >= 0;
+  const estimatedUserSavings = hasValidSimulatorPrices
+    ? (supplyBreakdown.averageUnitPrice - suggestedSaleValue) * supplyBreakdown.totalQuantity
+    : null;
+  const estimatedDeveloperProfit = hasValidSimulatorPrices
+    ? (suggestedSaleValue - wholesaleCostValue) * supplyBreakdown.totalQuantity
+    : null;
 
   const confirmDelete = async (account) => {
     const scope = account.kind === 'barber'
@@ -573,31 +784,61 @@ export default function DeveloperGlobalAccounts({
         <div style={{ marginTop: '10px' }}>
           <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'end', gap: '10px', marginBottom: '10px' }}>
             <p style={{ margin: 0, color: '#94a3b8', fontSize: '10px' }}>
-              Resumen anónimo de compras reportadas por cuentas activas; no incluye nombres de usuarios ni datos de caja.
+              Detalle de compras registradas por barberos de sede, independientes y administradores que atienden clientes.
             </p>
-            <label style={{ color: '#cbd5e1', fontSize: '10px' }}>
-              Periodo
-              <select
-                aria-label="Periodo de inteligencia de insumos"
-                value={supplyPeriod}
-                onChange={event => setSupplyPeriod(event.target.value)}
-                style={{ display: 'block', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', borderRadius: '5px', padding: '6px' }}
-              >
-                <option value="current_month">Mes actual</option>
-                <option value="previous_month">Mes anterior</option>
-                <option value="all_time">Acumulado</option>
-              </select>
-            </label>
+            <div style={{ display: 'flex', alignItems: 'end', gap: '8px', flexWrap: 'wrap' }}>
+              <label style={{ color: '#cbd5e1', fontSize: '10px' }}>
+                Periodo
+                <select
+                  aria-label="Periodo de inteligencia de insumos"
+                  value={supplyPeriod}
+                  onChange={event => setSupplyPeriod(event.target.value)}
+                  style={{ display: 'block', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', borderRadius: '5px', padding: '6px' }}
+                >
+                  <option value="day">Día</option>
+                  <option value="month">Mes</option>
+                  <option value="all_time">Acumulado</option>
+                </select>
+              </label>
+              {supplyPeriod === 'day' && (
+                <label style={{ color: '#cbd5e1', fontSize: '10px' }}>
+                  Día
+                  <input
+                    aria-label="Día de inteligencia de insumos"
+                    type="date"
+                    value={supplySelectedDay}
+                    onChange={event => setSupplySelectedDay(event.target.value)}
+                    style={{ display: 'block', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', borderRadius: '5px', padding: '6px' }}
+                  />
+                </label>
+              )}
+              {supplyPeriod === 'month' && (
+                <label style={{ color: '#cbd5e1', fontSize: '10px' }}>
+                  Mes
+                  <input
+                    aria-label="Mes de inteligencia de insumos"
+                    type="month"
+                    value={supplySelectedMonth}
+                    onChange={event => setSupplySelectedMonth(event.target.value)}
+                    style={{ display: 'block', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', borderRadius: '5px', padding: '6px' }}
+                  />
+                </label>
+              )}
+            </div>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '8px', marginBottom: '10px' }}>
             <div style={{ backgroundColor: '#020617', border: '1px solid #334155', borderRadius: '6px', padding: '9px' }}>
-              <span style={{ display: 'block', color: '#94a3b8', fontSize: '9px' }}>Total gastado en la red</span>
+              <span style={{ display: 'block', color: '#94a3b8', fontSize: '9px' }}>Total gastado en el período</span>
               <strong style={{ color: '#fbbf24', fontSize: '13px' }}>{currencyFormatter.format(supplyIntelligence.totalSpent)}</strong>
             </div>
             <div style={{ backgroundColor: '#020617', border: '1px solid #334155', borderRadius: '6px', padding: '9px' }}>
-              <span style={{ display: 'block', color: '#94a3b8', fontSize: '9px' }}>Ticket promedio por barbero/sede con reporte</span>
+              <span style={{ display: 'block', color: '#94a3b8', fontSize: '9px' }}>Gasto promedio por cuenta con compras</span>
               <strong style={{ color: '#e2e8f0', fontSize: '13px' }}>{currencyFormatter.format(supplyIntelligence.averageTicket)}</strong>
               <span style={{ display: 'block', color: '#64748b', fontSize: '9px' }}>{supplyIntelligence.reportingAccounts} cuentas reportantes</span>
+            </div>
+            <div style={{ backgroundColor: '#020617', border: '1px solid #334155', borderRadius: '6px', padding: '9px' }}>
+              <span style={{ display: 'block', color: '#94a3b8', fontSize: '9px' }}>Unidades de insumos reportadas</span>
+              <strong style={{ color: '#e2e8f0', fontSize: '13px' }}>{supplyIntelligence.totalQuantity.toLocaleString('es-CO', { maximumFractionDigits: 2 })}</strong>
             </div>
           </div>
           <div style={{ overflowX: 'auto' }}>
@@ -626,6 +867,228 @@ export default function DeveloperGlobalAccounts({
                 )}
               </tbody>
             </table>
+          </div>
+          <div style={{ display: 'grid', gap: '8px' }}>
+            <h4 style={{ margin: '2px 0', color: '#fbbf24', fontSize: '11px' }}>Detalle por barbero y cuenta</h4>
+            {supplyIntelligence.accounts.map(account => (
+              <article key={account.key} style={{ backgroundColor: '#020617', border: '1px solid #334155', borderRadius: '7px', padding: '9px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', marginBottom: '8px' }}>
+                  <div>
+                    <strong style={{ color: '#e2e8f0', fontSize: '11px' }}>{account.name}</strong>
+                    <span style={{ display: 'block', color: '#94a3b8', fontSize: '9px' }}>{account.role} · {account.location}</span>
+                  </div>
+                  <span style={{ color: '#fbbf24', fontSize: '10px' }}>Total gastado en el período: <strong>{currencyFormatter.format(account.totalSpent)}</strong></span>
+                </div>
+                {account.items.map(item => {
+                  const priceDraft = supplyItemPriceOverrides[item.key] || {};
+                  const supplierText = String(priceDraft.supplierPrice ?? '');
+                  const suggestedText = String(priceDraft.suggestedPrice ?? '');
+                  const supplierPrice = supplierText.trim() === '' ? null : Number(supplierText);
+                  const suggestedPrice = suggestedText.trim() === '' ? null : Number(suggestedText);
+                  const hasSupplierPrice = Number.isFinite(supplierPrice) && supplierPrice >= 0;
+                  const hasSuggestedPrice = Number.isFinite(suggestedPrice) && suggestedPrice >= 0;
+                  const suggestedPeriodSpend = hasSuggestedPrice ? suggestedPrice * item.quantity : null;
+                  const userSavings = suggestedPeriodSpend === null ? null : item.totalSpent - suggestedPeriodSpend;
+                  const developerMargin = hasSupplierPrice && hasSuggestedPrice
+                    ? (suggestedPrice - supplierPrice) * item.quantity
+                    : null;
+
+                  return (
+                    <section key={item.key} style={{ borderTop: '1px solid #1e293b', paddingTop: '8px', marginTop: '8px' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px', marginBottom: '7px' }}>
+                        <div>
+                          <strong style={{ color: '#cbd5e1', fontSize: '10px' }}>{item.name}</strong>
+                          <span style={{ color: '#94a3b8', fontSize: '9px' }}> · {item.category} · {item.quantity.toLocaleString('es-CO', { maximumFractionDigits: 2 })} unidades</span>
+                        </div>
+                        <span style={{ color: '#94a3b8', fontSize: '9px' }}>Gasto registrado: <strong style={{ color: '#e2e8f0' }}>{currencyFormatter.format(item.totalSpent)}</strong></span>
+                      </div>
+                      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '7px', marginBottom: '7px' }}>
+                        <label style={{ color: '#cbd5e1', fontSize: '9px' }}>
+                          Precio proveedor COP
+                          <input
+                            aria-label={`Precio proveedor COP ${account.name} ${item.name}`}
+                            type="number"
+                            min="0"
+                            step="1"
+                            value={supplierText}
+                            onChange={event => updateSupplyItemPrice(item.key, 'supplierPrice', event.target.value)}
+                            style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '3px', backgroundColor: '#0f172a', color: '#fff', border: '1px solid #475569', borderRadius: '4px', padding: '5px' }}
+                          />
+                        </label>
+                        <label style={{ color: '#cbd5e1', fontSize: '9px' }}>
+                          Precio sugerido de venta COP
+                          <input
+                            aria-label={`Precio sugerido COP ${account.name} ${item.name}`}
+                            type="number"
+                            min="0"
+                            step="1"
+                            value={suggestedText}
+                            onChange={event => updateSupplyItemPrice(item.key, 'suggestedPrice', event.target.value)}
+                            style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '3px', backgroundColor: '#0f172a', color: '#fff', border: '1px solid #475569', borderRadius: '4px', padding: '5px' }}
+                          />
+                        </label>
+                        <div style={{ alignSelf: 'end', color: '#94a3b8', fontSize: '9px' }}>
+                          Pago actual del período: <strong style={{ color: '#e2e8f0' }}>{currencyFormatter.format(item.totalSpent)}</strong>
+                          {suggestedPeriodSpend !== null && <> · al sugerido: <strong style={{ color: '#67e8f9' }}>{currencyFormatter.format(suggestedPeriodSpend)}</strong></>}
+                        </div>
+                        <div style={{ alignSelf: 'end', color: '#94a3b8', fontSize: '9px' }}>
+                          Ahorro estimado del barbero: <output aria-label={`Ahorro estimado ${account.name} ${item.name}`} style={{ color: '#34d399', fontWeight: 'bold' }}>{userSavings === null ? 'Ingresa precio sugerido' : currencyFormatter.format(userSavings)}</output>
+                        </div>
+                        <div style={{ alignSelf: 'end', color: '#94a3b8', fontSize: '9px' }}>
+                          Margen estimado desarrollador: <output aria-label={`Margen estimado desarrollador ${account.name} ${item.name}`} style={{ color: '#fbbf24', fontWeight: 'bold' }}>{developerMargin === null ? 'Ingresa ambos precios' : currencyFormatter.format(developerMargin)}</output>
+                        </div>
+                      </div>
+                      <div style={{ overflowX: 'auto' }}>
+                        <table style={{ width: '100%', minWidth: '540px', borderCollapse: 'collapse', fontSize: '9px', textAlign: 'left' }}>
+                          <thead>
+                            <tr style={{ color: '#94a3b8', borderBottom: '1px solid #334155' }}>
+                              {['Fecha / día', 'Insumo', 'Cantidad', 'Precio unitario COP', 'Subtotal COP'].map(label => (
+                                <th key={label} scope="col" style={{ padding: '5px' }}>{label}</th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {item.purchases.map(purchase => (
+                              <tr key={purchase.key} style={{ color: '#cbd5e1', borderBottom: '1px solid #1e293b' }}>
+                                <td style={{ padding: '5px' }}>{purchase.date}</td>
+                                <td style={{ padding: '5px' }}>{item.name}</td>
+                                <td style={{ padding: '5px' }}>{purchase.quantity.toLocaleString('es-CO', { maximumFractionDigits: 2 })}</td>
+                                <td style={{ padding: '5px' }}>{currencyFormatter.format(purchase.unitPrice)}</td>
+                                <td style={{ padding: '5px' }}>{currencyFormatter.format(purchase.subtotal)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </section>
+                  );
+                })}
+                {!account.items.length && <p style={{ margin: 0, color: '#64748b', fontSize: '9px' }}>Sin compras registradas en este período.</p>}
+              </article>
+            ))}
+            {!supplyIntelligence.accounts.length && <p style={{ margin: 0, color: '#94a3b8', fontSize: '10px' }}>No hay cuentas de barberos o sedes disponibles.</p>}
+          </div>
+        </div>
+      )}
+    </section>
+    <section aria-label="Desglose de Insumos y Margen Mayorista" style={{ backgroundColor: '#0f172a', border: '1px solid #0e7490', borderRadius: '10px', marginTop: '12px', padding: '12px' }}>
+      <button
+        type="button"
+        aria-expanded={supplyBreakdownExpanded}
+        onClick={() => setSupplyBreakdownExpanded(current => !current)}
+        style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', width: '100%', background: 'none', border: 0, padding: 0, color: '#67e8f9', fontSize: '13px', fontWeight: 'bold', textAlign: 'left', cursor: 'pointer' }}
+      >
+        Desglose de Insumos y Margen Mayorista
+        <span aria-hidden="true">{supplyBreakdownExpanded ? '−' : '+'}</span>
+      </button>
+      {supplyBreakdownExpanded && (
+        <div style={{ display: 'grid', gap: '10px', marginTop: '10px' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'end', gap: '10px' }}>
+            <p style={{ margin: 0, color: '#94a3b8', fontSize: '10px' }}>
+              Cálculo de solo lectura con las compras registradas por barberos, perfiles independientes y sedes.
+            </p>
+            <label style={{ color: '#cbd5e1', fontSize: '10px' }}>
+              Mes de compras
+              <input
+                aria-label="Mes del desglose de insumos"
+                type="month"
+                value={supplyMonth}
+                onChange={event => setSupplyMonth(event.target.value)}
+                style={{ display: 'block', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', borderRadius: '5px', padding: '6px' }}
+              />
+            </label>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '8px' }}>
+            <div style={{ backgroundColor: '#020617', border: '1px solid #334155', borderRadius: '6px', padding: '9px' }}>
+              <span style={{ display: 'block', color: '#94a3b8', fontSize: '9px' }}>Gasto mensual total de la plataforma</span>
+              <strong style={{ color: '#67e8f9', fontSize: '13px' }}>{currencyFormatter.format(supplyBreakdown.totalSpent)}</strong>
+            </div>
+            <div style={{ backgroundColor: '#020617', border: '1px solid #334155', borderRadius: '6px', padding: '9px' }}>
+              <span style={{ display: 'block', color: '#94a3b8', fontSize: '9px' }}>Cuentas con compras registradas</span>
+              <strong style={{ color: '#e2e8f0', fontSize: '13px' }}>{supplyBreakdown.accounts.length}</strong>
+            </div>
+            <div style={{ backgroundColor: '#020617', border: '1px solid #334155', borderRadius: '6px', padding: '9px' }}>
+              <span style={{ display: 'block', color: '#94a3b8', fontSize: '9px' }}>Unidades reportadas</span>
+              <strong style={{ color: '#e2e8f0', fontSize: '13px' }}>{supplyBreakdown.totalQuantity.toLocaleString('es-CO', { maximumFractionDigits: 2 })}</strong>
+            </div>
+          </div>
+          <div style={{ overflowX: 'auto' }}>
+            <table style={{ width: '100%', minWidth: '760px', borderCollapse: 'collapse', fontSize: '10px', textAlign: 'left' }}>
+              <thead>
+                <tr style={{ color: '#cbd5e1', borderBottom: '1px solid #475569' }}>
+                  {['Cuenta / barbero', 'Insumo / categoría', 'Cantidad', 'Valor unitario COP', 'Subtotal COP', 'Gasto mensual por cuenta'].map(label => (
+                    <th key={label} scope="col" style={{ padding: '7px 6px' }}>{label}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {supplyBreakdown.accounts.flatMap(account => account.items.map((item, index) => (
+                  <tr key={`${account.key}:${item.key}`} style={{ color: '#e2e8f0', borderBottom: '1px solid #1e293b' }}>
+                    <td style={{ padding: '7px 6px' }}>
+                      {index === 0 && <>
+                        <strong>{account.name}</strong>
+                        <span style={{ display: 'block', color: '#94a3b8', fontSize: '9px' }}>{account.role} · {account.location}</span>
+                      </>}
+                    </td>
+                    <td style={{ padding: '7px 6px' }}>
+                      {item.name}
+                      <span style={{ display: 'block', color: '#94a3b8', fontSize: '9px' }}>{item.category}</span>
+                    </td>
+                    <td style={{ padding: '7px 6px' }}>{item.quantity.toLocaleString('es-CO', { maximumFractionDigits: 2 })}</td>
+                    <td style={{ padding: '7px 6px' }}>{currencyFormatter.format(item.unitPrice)}</td>
+                    <td style={{ padding: '7px 6px' }}>{currencyFormatter.format(item.subtotal)}</td>
+                    <td style={{ padding: '7px 6px', color: '#67e8f9' }}>{index === 0 ? currencyFormatter.format(account.totalSpent) : ''}</td>
+                  </tr>
+                )))}
+                {!supplyBreakdown.accounts.length && (
+                  <tr>
+                    <td colSpan="6" style={{ padding: '10px 6px', color: '#94a3b8', textAlign: 'center' }}>No hay compras registradas para este mes.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+          <div style={{ backgroundColor: '#020617', border: '1px solid #155e75', borderRadius: '7px', padding: '10px' }}>
+            <h4 style={{ margin: '0 0 4px', color: '#67e8f9', fontSize: '11px' }}>Simulador mayorista (estimación, no modifica compras ni precios)</h4>
+            <p style={{ margin: '0 0 9px', color: '#94a3b8', fontSize: '9px' }}>
+              Proyecta el costo y precio sugerido sobre las unidades reportadas este mes. El ahorro compara el precio sugerido con el precio unitario promedio registrado.
+            </p>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '8px', marginBottom: '8px' }}>
+              <label style={{ color: '#cbd5e1', fontSize: '10px' }}>
+                Costo mayorista unitario COP
+                <input
+                  aria-label="Costo mayorista unitario COP"
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={wholesaleUnitCost}
+                  onChange={event => setWholesaleUnitCost(event.target.value)}
+                  style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '4px', backgroundColor: '#0f172a', color: '#fff', border: '1px solid #475569', borderRadius: '5px', padding: '6px' }}
+                />
+              </label>
+              <label style={{ color: '#cbd5e1', fontSize: '10px' }}>
+                Precio sugerido de venta COP
+                <input
+                  aria-label="Precio sugerido de venta COP"
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={suggestedSalePrice}
+                  onChange={event => setSuggestedSalePrice(event.target.value)}
+                  style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '4px', backgroundColor: '#0f172a', color: '#fff', border: '1px solid #475569', borderRadius: '5px', padding: '6px' }}
+                />
+              </label>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px' }}>
+              <div>
+                <span style={{ display: 'block', color: '#94a3b8', fontSize: '9px' }}>Ahorro estimado del usuario</span>
+                <output aria-label="Ahorro estimado del usuario" style={{ display: 'block', color: '#34d399', fontSize: '12px', fontWeight: 'bold' }}>{estimatedUserSavings === null ? 'Ingresa ambos precios' : currencyFormatter.format(estimatedUserSavings)}</output>
+              </div>
+              <div>
+                <span style={{ display: 'block', color: '#94a3b8', fontSize: '9px' }}>Ganancia potencial estimada del desarrollador</span>
+                <output aria-label="Ganancia potencial estimada del desarrollador" style={{ display: 'block', color: '#fbbf24', fontSize: '12px', fontWeight: 'bold' }}>{estimatedDeveloperProfit === null ? 'Ingresa ambos precios' : currencyFormatter.format(estimatedDeveloperProfit)}</output>
+              </div>
+            </div>
           </div>
         </div>
       )}
