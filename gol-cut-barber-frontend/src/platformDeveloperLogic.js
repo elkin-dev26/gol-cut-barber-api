@@ -442,14 +442,25 @@ const writeAuditLog = async (supabase, { tenantId, actor, actionType, details })
   if (error) throw error;
 };
 
-const releaseActivationCode = async (supabase, codeId, actorId) => {
-  const { error } = await supabase
+const releaseActivationCode = async (supabase, codeId, actorId, auditColumnsAvailable = true) => {
+  let query = supabase
     .from('activation_codes')
-    .update({ status: 'available', redeemed_by: null, redeemed_at: null, used_at: null })
+    .update(auditColumnsAvailable
+      ? { status: 'available', redeemed_by: null, redeemed_at: null, used_at: null }
+      : { status: 'available' })
     .eq('id', codeId)
-    .eq('status', 'used')
-    .eq('redeemed_by', actorId);
+    .eq('status', 'used');
+  if (auditColumnsAvailable) query = query.eq('redeemed_by', actorId);
+  const { error } = await query;
   if (error) throw error;
+};
+
+const isMissingActivationAuditColumn = (error) => {
+  if (error?.code !== 'PGRST204') return false;
+  const message = [error.message, error.details, error.hint].filter(Boolean).join(' ');
+  return /schema cache/i.test(message)
+    && /\b(redeemed_by|redeemed_at|used_at)\b/i.test(message)
+    && /activation_codes/i.test(message);
 };
 
 export const redeemActivationCode = async (
@@ -493,13 +504,24 @@ export const redeemActivationCode = async (
   const startAt = parsedExpiry !== null && parsedExpiry > currentTime ? parsedExpiry : currentTime;
   const nextExpiry = new Date(startAt + days * DAY_MS).toISOString();
   const usedAt = new Date(currentTime).toISOString();
-  const { data: usedCode, error: redeemError } = await supabase
+  const codeUpdate = (patch) => supabase
     .from('activation_codes')
-    .update({ status: 'used', redeemed_by: actor.id, redeemed_at: usedAt, used_at: usedAt })
+    .update(patch)
     .eq('id', activationCode.id)
     .eq('status', 'available')
     .select('*')
     .maybeSingle();
+  let auditColumnsAvailable = true;
+  let { data: usedCode, error: redeemError } = await codeUpdate({
+    status: 'used',
+    redeemed_by: actor.id,
+    redeemed_at: usedAt,
+    used_at: usedAt
+  });
+  if (isMissingActivationAuditColumn(redeemError)) {
+    auditColumnsAvailable = false;
+    ({ data: usedCode, error: redeemError } = await codeUpdate({ status: 'used' }));
+  }
   if (redeemError) throw redeemError;
   if (!usedCode) throw new Error('El código acaba de ser canjeado por otra sesión.');
 
@@ -511,7 +533,7 @@ export const redeemActivationCode = async (
     .maybeSingle();
   if (accountUpdateError || !updatedAccount) {
     try {
-      await releaseActivationCode(supabase, activationCode.id, actor.id);
+      await releaseActivationCode(supabase, activationCode.id, actor.id, auditColumnsAvailable);
     } catch (rollbackError) {
       throw new Error(`No se pudo aplicar la activación (${accountUpdateError?.message || 'cuenta no encontrada'}) ni liberar el código: ${rollbackError.message}`);
     }
@@ -543,7 +565,7 @@ export const redeemActivationCode = async (
         .maybeSingle();
       if (rollback.error) throw rollback.error;
       if (!rollback.data) throw new Error('La cuenta cambió antes de revertir la fecha.');
-      await releaseActivationCode(supabase, activationCode.id, actor.id);
+      await releaseActivationCode(supabase, activationCode.id, actor.id, auditColumnsAvailable);
     } catch (rollbackError) {
       throw new Error(`No se pudo registrar la auditoría (${auditError.message}) ni revertir el canje: ${rollbackError.message}`);
     }

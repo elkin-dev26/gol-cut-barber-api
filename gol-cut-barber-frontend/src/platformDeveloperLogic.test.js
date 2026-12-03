@@ -148,6 +148,57 @@ test('activation redemption marks the PIN used, adds its exact duration and reco
   expect(result.days).toBe(60);
 });
 
+test('activation redemption retries without optional audit columns missing from schema cache', async () => {
+  const accountRead = queryBuilder({
+    data: { id: 'shop-1', tenant_id: 'shop-1', subscription_expires_at: null },
+    error: null
+  });
+  const codeRead = queryBuilder({
+    data: { id: 'pin-row', code: 'PIN-1', days: 30, status: 'available' },
+    error: null
+  });
+  const codeUpdateWithAudit = queryBuilder({
+    data: null,
+    error: {
+      code: 'PGRST204',
+      message: "Could not find the 'redeemed_by' column of 'activation_codes' in the schema cache"
+    }
+  });
+  const codeUpdateWithoutAudit = queryBuilder({ data: { id: 'pin-row', status: 'used' }, error: null });
+  const accountUpdate = queryBuilder({
+    data: { id: 'shop-1', subscription_expires_at: '2026-02-01T00:00:00.000Z' },
+    error: null
+  });
+  const auditInsert = queryBuilder();
+  const supabase = {
+    from: jest.fn()
+      .mockReturnValueOnce(accountRead)
+      .mockReturnValueOnce(codeRead)
+      .mockReturnValueOnce(codeUpdateWithAudit)
+      .mockReturnValueOnce(codeUpdateWithoutAudit)
+      .mockReturnValueOnce(accountUpdate)
+      .mockReturnValueOnce(auditInsert)
+  };
+
+  const result = await redeemActivationCode(supabase, {
+    code: 'PIN-1',
+    targetId: 'shop-1',
+    targetKind: 'tenant',
+    actor: { id: 'developer-1', display_name: 'Dev' },
+    developerConfig: { dev_safe_mode_triggered: false },
+    now: new Date('2026-01-02T00:00:00.000Z')
+  });
+
+  expect(codeUpdateWithAudit.update).toHaveBeenCalledWith(expect.objectContaining({
+    status: 'used',
+    redeemed_by: 'developer-1'
+  }));
+  expect(codeUpdateWithoutAudit.update).toHaveBeenCalledWith({ status: 'used' });
+  expect(accountUpdate.update).toHaveBeenCalledWith({ subscription_expires_at: '2026-02-01T00:00:00.000Z' });
+  expect(result.code.status).toBe('used');
+  expect(result.days).toBe(30);
+});
+
 test('activation PIN generation persists selected duration, plan type and COP price', async () => {
   const activationBuilder = {
     insert: jest.fn(() => activationBuilder),

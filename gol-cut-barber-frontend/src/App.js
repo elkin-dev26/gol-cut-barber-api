@@ -5405,12 +5405,18 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     setPlatformNoticeSaving(true);
     setPlatformNoticesError('');
     try {
+      const noticeScopeValue = noticeScope === 'tenant'
+        ? 'barbershop'
+        : noticeScope === 'user'
+          ? 'user'
+          : 'all';
       const { data, error } = await supabase
         .from('platform_notices')
         .insert({
           title: noticeTitle.trim(),
           message: noticeMessage.trim(),
           level: noticeLevel,
+          scope: noticeScopeValue,
           target_scope: noticeScope,
           target_tenant_id: noticeScope === 'tenant' ? noticeTenantId : null,
           target_user_id: noticeScope === 'user' ? noticeUserId : null,
