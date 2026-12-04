@@ -112,6 +112,10 @@ export default function DeveloperGlobalAccounts({
   onToggleProductionShield,
   shieldSaving,
   shieldError,
+  quickTurnEnabled = false,
+  onToggleQuickTurn,
+  quickTurnSaving = false,
+  quickTurnError = '',
   saasPlans = []
 }) {
   const [filter, setFilter] = useState('');
@@ -596,6 +600,24 @@ export default function DeveloperGlobalAccounts({
           </button>
       </div>
       {shieldError && <p role="alert" style={{ color: '#fca5a5', fontSize: '11px', margin: '-4px 0 12px' }}>{shieldError}</p>}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginBottom: '12px', padding: '8px 10px', border: '1px solid #334155', borderRadius: '7px', backgroundColor: '#020617' }}>
+        <div>
+          <strong style={{ color: '#cbd5e1', fontSize: '11px' }}>Turno rápido / sin celular</strong>
+          <p style={{ margin: '3px 0 0', color: '#64748b', fontSize: '10px' }}>Permite registrar atenciones presenciales sin crear una reserva con datos de contacto.</p>
+        </div>
+        <button
+          type="button"
+          role="switch"
+          aria-label="Turno rápido / sin celular"
+          aria-checked={Boolean(quickTurnEnabled)}
+          disabled={!onToggleQuickTurn || quickTurnSaving}
+          onClick={onToggleQuickTurn}
+          style={{ width: '42px', height: '23px', padding: '3px', border: 0, borderRadius: '999px', backgroundColor: quickTurnEnabled ? '#059669' : '#475569', cursor: !onToggleQuickTurn || quickTurnSaving ? 'not-allowed' : 'pointer', opacity: quickTurnSaving ? 0.6 : 1 }}
+        >
+          <span aria-hidden="true" style={{ display: 'block', width: '17px', height: '17px', borderRadius: '50%', backgroundColor: '#fff', transform: quickTurnEnabled ? 'translateX(19px)' : 'translateX(0)', transition: 'transform 150ms ease' }} />
+        </button>
+      </div>
+      {quickTurnError && <p role="alert" style={{ color: '#fca5a5', fontSize: '11px', margin: '-4px 0 12px' }}>{quickTurnError}</p>}
       <input
         type="search"
         value={filter}

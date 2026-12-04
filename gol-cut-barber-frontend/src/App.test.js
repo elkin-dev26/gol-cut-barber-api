@@ -115,6 +115,7 @@ test('el administrador puede activar su perfil de barbero y sumar un servicio a 
     name: 'También atiendo clientes (aparecer como barbero)'
   }));
   fireEvent.click(screen.getByRole('button', { name: 'Mis Motiladas' }));
+  fireEvent.click(screen.getByRole('button', { name: '＋ Turno rápido / sin celular' }));
 
   fireEvent.change(screen.getByLabelText('Servicio realizado por el administrador'), {
     target: { value: 'Corte del administrador' }
@@ -427,6 +428,7 @@ test('el cobro presencial del barbero se suma al consolidado diario', async () =
 
   render(<App />);
   iniciarSesion('elkin', 'barbero123');
+  fireEvent.click(screen.getByRole('button', { name: '＋ Turno rápido / sin celular' }));
   fireEvent.click(screen.getByRole('button', { name: 'Registrar Cobro' }));
 
   await waitFor(() => {
@@ -451,6 +453,7 @@ test('el consolidado independiente suma citas completadas y cobros walk-in de ho
   render(<App />);
   iniciarSesion('independiente', 'solo2026');
   expect(screen.getByText('💰 Consolidado Ganancias Hoy').parentElement.textContent).toContain((31000).toLocaleString());
+  fireEvent.click(screen.getByRole('button', { name: '＋ Turno rápido / sin celular' }));
   fireEvent.click(screen.getByRole('button', { name: 'Sumar a mi Caja' }));
 
   await waitFor(() => {

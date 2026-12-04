@@ -2613,6 +2613,7 @@ function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onE
   const [servicioRapido, setServicioRapido] = useState(servicios[0]?.nombre || '');
   const [precioRapido, setPrecioRapido] = useState(servicios[0]?.precio || 25000);
   const [metodoPagoSeleccionado, setMetodoPagoSeleccionado] = useState('efectivo');
+  const [quickChargeExpanded, setQuickChargeExpanded] = useState(false);
   const [nuevaClaveBarbero, setNuevaClaveBarbero] = useState('');
   const [confirmarClaveBarbero, setConfirmarClaveBarbero] = useState('');
   const [passwordChangedAt, setPasswordChangedAt] = useState(
@@ -2832,6 +2833,7 @@ function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onE
 
   const handleCorteDirecto = (e) => {
     e.preventDefault();
+    if (platformDeveloperConfig?.quick_turn_enabled === false) return;
     const valorFinal = Number(precioRapido);
 
     const nueva = {
@@ -3039,22 +3041,30 @@ function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onE
         </div>
       )}
 
-      <div style={{ backgroundColor: '#0f172a', border: '1px solid rgba(245, 158, 11, 0.3)', borderRadius: '10px', padding: '12px', boxSizing: 'border-box' }}>
-        <h3 style={{ fontSize: '12px', color: '#fbbf24', fontWeight: 'bold', margin: '0 0 8px 0' }}>Botonera Rápida (Efectivo o Transferencia Personal)</h3>
-        <form onSubmit={handleCorteDirecto} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '8px' }}>
-            <select value={servicioRapido} onChange={(e) => handleCambioServicio(e.target.value)} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }}>
-              {servicios.map(s => <option key={s.id} value={s.nombre}>{s.nombre}</option>)}
-            </select>
-            <input type="number" value={precioRapido} onChange={(e) => setPrecioRapido(e.target.value)} placeholder="Valor ($)" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} required />
-            <select value={metodoPagoSeleccionado} onChange={(e) => setMetodoPagoSeleccionado(e.target.value)} style={{ backgroundColor: '#020617', color: '#34d399', border: '1px solid #34d399', padding: '8px', borderRadius: '6px', fontSize: '11px', fontWeight: 'bold' }}>
-              <option value="efectivo">💵 Pago en Efectivo</option>
-              <option value="transferencia">📱 📲 Pago por Transferencia</option>
-            </select>
-            <button type="submit" style={{ backgroundColor: '#059669', color: '#fff', border: 'none', padding: '8px', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '11px' }}>Registrar Cobro</button>
-          </div>
-        </form>
-      </div>
+      {platformDeveloperConfig?.quick_turn_enabled !== false && (
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '8px' }}>
+          <button type="button" aria-expanded={quickChargeExpanded} onClick={() => setQuickChargeExpanded(expanded => !expanded)} style={{ backgroundColor: 'transparent', color: '#94a3b8', border: '1px solid #334155', borderRadius: '6px', padding: '5px 8px', cursor: 'pointer', fontSize: '10px' }}>
+            {quickChargeExpanded ? 'Cerrar turno rápido' : '＋ Turno rápido / sin celular'}
+          </button>
+          {quickChargeExpanded && (
+            <div style={{ width: '100%', backgroundColor: '#0f172a', border: '1px solid #334155', borderRadius: '8px', padding: '10px', boxSizing: 'border-box' }}>
+              <form onSubmit={handleCorteDirecto} style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '8px' }}>
+                  <select value={servicioRapido} onChange={(e) => handleCambioServicio(e.target.value)} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }}>
+                    {servicios.map(s => <option key={s.id} value={s.nombre}>{s.nombre}</option>)}
+                  </select>
+                  <input type="number" value={precioRapido} onChange={(e) => setPrecioRapido(e.target.value)} placeholder="Valor ($)" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} required />
+                  <select value={metodoPagoSeleccionado} onChange={(e) => setMetodoPagoSeleccionado(e.target.value)} style={{ backgroundColor: '#020617', color: '#34d399', border: '1px solid #34d399', padding: '8px', borderRadius: '6px', fontSize: '11px', fontWeight: 'bold' }}>
+                    <option value="efectivo">💵 Pago en Efectivo</option>
+                    <option value="transferencia">📱 📲 Pago por Transferencia</option>
+                  </select>
+                  <button type="submit" style={{ backgroundColor: '#059669', color: '#fff', border: 'none', padding: '8px', borderRadius: '6px', fontWeight: 'bold', cursor: 'pointer', fontSize: '11px' }}>Registrar Cobro</button>
+                </div>
+              </form>
+            </div>
+          )}
+        </div>
+      )}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '12px', width: '100%' }}>
         {citasBarbero.length > 0 ? (
@@ -3166,6 +3176,7 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
   const [newClientNote, setNewClientNote] = useState('');
   const [independentProfileError, setIndependentProfileError] = useState('');
   const [shareLinkCopied, setShareLinkCopied] = useState(false);
+  const [quickChargeExpanded, setQuickChargeExpanded] = useState(false);
 
   const independentProfileStorageId = perfilIndependiente.authUserId || perfilIndependiente.id;
 
@@ -3366,6 +3377,7 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
 
   const handleCobroIndependiente = (e) => {
     e.preventDefault();
+    if (platformDeveloperConfig?.quick_turn_enabled === false) return;
     const nueva = {
       id: 'c' + Date.now(),
       cliente: metodoPago === 'transferencia' ? 'Cliente (Pago por Transferencia)' : 'Cliente Presencial (Efectivo)',
@@ -3683,20 +3695,28 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
         </div>
       </div>
 
-      <div style={{ backgroundColor: '#0f172a', border: '1px solid rgba(245, 158, 11, 0.3)', padding: '16px', borderRadius: '12px' }}>
-        <h3 style={{ fontSize: '14px', color: '#fbbf24', margin: '0 0 10px 0' }}>Registrar Cobro (Efectivo o Transferencia Personal)</h3>
-        <form onSubmit={handleCobroIndependiente} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px' }}>
-          <select value={servicioSeleccionado} onChange={(e) => handleSeleccionarServicioCatalogo(e.target.value)} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }}>
-            {perfilIndependiente.serviciosPropios.map(s => <option key={s.id} value={s.nombre}>{s.nombre}</option>)}
-          </select>
-          <input type="number" value={precioCobro} onChange={(e) => setPrecioCobro(e.target.value)} placeholder="Precio ($)" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} required />
-          <select value={metodoPago} onChange={(e) => setMetodoPago(e.target.value)} style={{ backgroundColor: '#020617', color: '#34d399', border: '1px solid #34d399', padding: '8px', borderRadius: '6px', fontSize: '11px', fontWeight: 'bold' }}>
-            <option value="efectivo">💵 Efectivo</option>
-            <option value="transferencia">📱 Transferencia Personal</option>
-          </select>
-          <button type="submit" style={{ backgroundColor: '#059669', color: '#fff', fontWeight: 'bold', padding: '8px', borderRadius: '6px', border: 'none', cursor: 'pointer', fontSize: '11px' }}>Sumar a mi Caja</button>
-        </form>
-      </div>
+      {platformDeveloperConfig?.quick_turn_enabled !== false && (
+        <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '8px' }}>
+          <button type="button" aria-expanded={quickChargeExpanded} onClick={() => setQuickChargeExpanded(expanded => !expanded)} style={{ backgroundColor: 'transparent', color: '#94a3b8', border: '1px solid #334155', borderRadius: '6px', padding: '5px 8px', cursor: 'pointer', fontSize: '10px' }}>
+            {quickChargeExpanded ? 'Cerrar turno rápido' : '＋ Turno rápido / sin celular'}
+          </button>
+          {quickChargeExpanded && (
+            <section aria-label="Registrar turno rápido sin celular" style={{ width: '100%', backgroundColor: '#0f172a', border: '1px solid #334155', padding: '10px', borderRadius: '8px', boxSizing: 'border-box' }}>
+              <form onSubmit={handleCobroIndependiente} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px' }}>
+                <select value={servicioSeleccionado} onChange={(e) => handleSeleccionarServicioCatalogo(e.target.value)} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }}>
+                  {perfilIndependiente.serviciosPropios.map(s => <option key={s.id} value={s.nombre}>{s.nombre}</option>)}
+                </select>
+                <input type="number" value={precioCobro} onChange={(e) => setPrecioCobro(e.target.value)} placeholder="Precio ($)" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} required />
+                <select value={metodoPago} onChange={(e) => setMetodoPago(e.target.value)} style={{ backgroundColor: '#020617', color: '#34d399', border: '1px solid #34d399', padding: '8px', borderRadius: '6px', fontSize: '11px', fontWeight: 'bold' }}>
+                  <option value="efectivo">💵 Efectivo</option>
+                  <option value="transferencia">📱 Transferencia Personal</option>
+                </select>
+                <button type="submit" style={{ backgroundColor: '#059669', color: '#fff', fontWeight: 'bold', padding: '8px', borderRadius: '6px', border: 'none', cursor: 'pointer', fontSize: '11px' }}>Sumar a mi Caja</button>
+              </form>
+            </section>
+          )}
+        </div>
+      )}
 
       {citaACancelarIndep && (
         <div style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(2, 6, 23, 0.85)', backdropFilter: 'blur(4px)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50, padding: '16px' }}>
@@ -3730,6 +3750,7 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
   const [outsideHoursEvents, setOutsideHoursEvents] = useState([]);
   const [outsideHoursExpanded, setOutsideHoursExpanded] = useState(false);
   const [outsideHoursError, setOutsideHoursError] = useState('');
+  const [outsideHoursClearing, setOutsideHoursClearing] = useState(false);
   const [outsideHoursSavingId, setOutsideHoursSavingId] = useState('');
   const [newBarberPlan, setNewBarberPlan] = useState(defaultSubscriptionPlan);
   const tenantActivo = tenantActualParaAdmin || tenantPrincipal;
@@ -3743,6 +3764,7 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
   const [adminServicePrice, setAdminServicePrice] = useState(Number(servicios[0]?.precio) || 0);
   const [adminPaymentMethod, setAdminPaymentMethod] = useState('efectivo');
   const [adminServiceSaving, setAdminServiceSaving] = useState(false);
+  const [adminQuickTurnExpanded, setAdminQuickTurnExpanded] = useState(false);
   const maxBarbersForTenant = Number(tenantActivo?.maxBarbers) || 4;
   const [cashLedger, setCashLedger] = useState(() => {
     const tenantId = tenantActivo?.id || '';
@@ -4147,6 +4169,10 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
   const handleRegisterAdminService = async (event) => {
     event.preventDefault();
     const price = Number(adminServicePrice);
+    if (platformDeveloperConfig?.quick_turn_enabled === false) {
+      setAdminBarberError('La opción de turno rápido está deshabilitada por el desarrollador.');
+      return;
+    }
     if (!adminAsBarberEnabled || !adminBarber?.id || !adminServiceName.trim()
       || !Number.isFinite(price) || price < 0
     ) {
@@ -4472,6 +4498,31 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
     event.action_type === 'barber_out_of_hours_activity'
   ));
 
+  const clearOutsideHoursActivity = async () => {
+    if (!tenantActivo?.id || !outsideHoursActivityEvents.length || !supabaseConfigured || !supabase) return;
+    const activityCount = outsideHoursActivityEvents.length;
+    const countLabel = activityCount === 1 ? 'registro' : 'registros';
+    if (!window.confirm(`¿Eliminar los ${activityCount} ${countLabel} de actividad fuera de horario de esta sede?`)) return;
+    setOutsideHoursClearing(true);
+    setOutsideHoursError('');
+    try {
+      const { data, error } = await supabase
+        .from('audit_logs')
+        .delete()
+        .eq('tenant_id', tenantActivo.id)
+        .eq('action_type', 'barber_out_of_hours_activity')
+        .select('id');
+      if (error) throw error;
+      const deletedIds = new Set((data || []).map(event => event.id));
+      if (!deletedIds.size) throw new Error('No se eliminaron registros de actividad fuera de horario.');
+      setOutsideHoursEvents(current => current.filter(event => !deletedIds.has(event.id)));
+    } catch (error) {
+      setOutsideHoursError(error.message || 'No se pudieron eliminar los registros de actividad fuera de horario.');
+    } finally {
+      setOutsideHoursClearing(false);
+    }
+  };
+
   const handleAddLocalCashEntry = (event) => {
     event.preventDefault();
     const amount = Number(cashEntryAmount);
@@ -4554,20 +4605,31 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
         </div>
       )}
       {outsideHoursActivityEvents.length > 0 && (
-        <section aria-label="Alertas de actividad fuera de horario" style={{ backgroundColor: '#0f172a', border: '1px solid #334155', borderRadius: '8px', padding: '7px 10px' }}>
+        <section aria-label="Alertas de actividad fuera de horario" style={{ backgroundColor: '#0f172a', border: '1px solid #334155', borderRadius: '7px', padding: '5px 8px', maxWidth: '520px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-            <h3 style={{ margin: 0, color: '#cbd5e1', fontSize: '11px', fontWeight: '600' }}>
+            <h3 style={{ margin: 0, color: '#94a3b8', fontSize: '10px', fontWeight: '600' }}>
               Actividad fuera de horario ({outsideHoursActivityEvents.length})
             </h3>
-            <button
-              type="button"
-              aria-expanded={outsideHoursExpanded}
-              aria-controls="outside-hours-event-list"
-              onClick={() => setOutsideHoursExpanded(expanded => !expanded)}
-              style={{ background: 'transparent', border: 0, color: '#fbbf24', padding: '3px 5px', cursor: 'pointer', fontSize: '10px' }}
-            >
-              {outsideHoursExpanded ? 'Ocultar' : 'Ver'}
-            </button>
+            <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+              <button
+                type="button"
+                aria-expanded={outsideHoursExpanded}
+                aria-controls="outside-hours-event-list"
+                onClick={() => setOutsideHoursExpanded(expanded => !expanded)}
+                style={{ background: 'transparent', border: 0, color: '#94a3b8', padding: '3px 5px', cursor: 'pointer', fontSize: '10px' }}
+              >
+                {outsideHoursExpanded ? 'Ocultar' : 'Ver'}
+              </button>
+              <button
+                type="button"
+                aria-label="Limpiar actividad fuera de horario"
+                onClick={clearOutsideHoursActivity}
+                disabled={outsideHoursClearing}
+                style={{ background: 'transparent', border: 0, color: '#fca5a5', padding: '3px 5px', cursor: outsideHoursClearing ? 'wait' : 'pointer', fontSize: '10px' }}
+              >
+                {outsideHoursClearing ? 'Limpiando…' : 'Limpiar'}
+              </button>
+            </div>
           </div>
           <div id="outside-hours-event-list" hidden={!outsideHoursExpanded} style={{ marginTop: '5px' }}>
             {outsideHoursExpanded && outsideHoursActivityEvents.map(event => {
@@ -4730,34 +4792,43 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
             </div>
           </div>
 
-          <form onSubmit={handleRegisterAdminService} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', backgroundColor: '#0f172a', border: '1px solid rgba(245, 158, 11, 0.35)', borderRadius: '10px', padding: '12px' }}>
-            <h3 style={{ gridColumn: '1 / -1', margin: 0, color: '#fbbf24', fontSize: '12px' }}>Registrar servicio atendido sin cita</h3>
-            <input
-              aria-label="Servicio realizado por el administrador"
-              list="admin-barber-services"
-              value={adminServiceName}
-              onChange={event => {
-                const serviceName = event.target.value;
-                setAdminServiceName(serviceName);
-                const selectedService = servicios.find(service => service.nombre === serviceName);
-                if (selectedService) setAdminServicePrice(Number(selectedService.precio) || 0);
-              }}
-              placeholder="Nombre del servicio"
-              required
-              style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }}
-            />
-            <datalist id="admin-barber-services">
-              {servicios.map(service => <option key={service.id} value={service.nombre} />)}
-            </datalist>
-            <input aria-label="Precio del servicio del administrador" type="number" min="0" value={adminServicePrice} onChange={event => setAdminServicePrice(event.target.value)} placeholder="Valor COP" required style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
-            <select aria-label="Método de pago del servicio del administrador" value={adminPaymentMethod} onChange={event => setAdminPaymentMethod(event.target.value)} style={{ backgroundColor: '#020617', color: '#34d399', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }}>
-              <option value="efectivo">Efectivo</option>
-              <option value="transferencia">Transferencia</option>
-            </select>
-            <button type="submit" disabled={adminServiceSaving} style={{ backgroundColor: adminServiceSaving ? '#475569' : '#059669', color: '#fff', border: 0, borderRadius: '6px', padding: '8px', fontSize: '11px', fontWeight: 'bold', cursor: adminServiceSaving ? 'wait' : 'pointer' }}>
-              {adminServiceSaving ? 'Guardando…' : 'Registrar atención'}
-            </button>
-          </form>
+          {platformDeveloperConfig?.quick_turn_enabled !== false && (
+            <div style={{ display: 'grid', justifyItems: 'start', gap: '8px' }}>
+              <button type="button" aria-expanded={adminQuickTurnExpanded} onClick={() => setAdminQuickTurnExpanded(expanded => !expanded)} style={{ backgroundColor: 'transparent', color: '#94a3b8', border: '1px solid #334155', borderRadius: '6px', padding: '5px 8px', cursor: 'pointer', fontSize: '10px' }}>
+                {adminQuickTurnExpanded ? 'Cerrar turno rápido' : '＋ Turno rápido / sin celular'}
+              </button>
+              {adminQuickTurnExpanded && (
+                <form onSubmit={handleRegisterAdminService} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', width: '100%', backgroundColor: '#0f172a', border: '1px solid #334155', borderRadius: '8px', padding: '10px', boxSizing: 'border-box' }}>
+                  <h3 style={{ gridColumn: '1 / -1', margin: 0, color: '#fbbf24', fontSize: '12px' }}>Registrar servicio atendido sin cita</h3>
+                  <input
+                    aria-label="Servicio realizado por el administrador"
+                    list="admin-barber-services"
+                    value={adminServiceName}
+                    onChange={event => {
+                      const serviceName = event.target.value;
+                      setAdminServiceName(serviceName);
+                      const selectedService = servicios.find(service => service.nombre === serviceName);
+                      if (selectedService) setAdminServicePrice(Number(selectedService.precio) || 0);
+                    }}
+                    placeholder="Nombre del servicio"
+                    required
+                    style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }}
+                  />
+                  <datalist id="admin-barber-services">
+                    {servicios.map(service => <option key={service.id} value={service.nombre} />)}
+                  </datalist>
+                  <input aria-label="Precio del servicio del administrador" type="number" min="0" value={adminServicePrice} onChange={event => setAdminServicePrice(event.target.value)} placeholder="Valor COP" required style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
+                  <select aria-label="Método de pago del servicio del administrador" value={adminPaymentMethod} onChange={event => setAdminPaymentMethod(event.target.value)} style={{ backgroundColor: '#020617', color: '#34d399', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }}>
+                    <option value="efectivo">Efectivo</option>
+                    <option value="transferencia">Transferencia</option>
+                  </select>
+                  <button type="submit" disabled={adminServiceSaving} style={{ backgroundColor: adminServiceSaving ? '#475569' : '#059669', color: '#fff', border: 0, borderRadius: '6px', padding: '8px', fontSize: '11px', fontWeight: 'bold', cursor: adminServiceSaving ? 'wait' : 'pointer' }}>
+                    {adminServiceSaving ? 'Guardando…' : 'Registrar atención'}
+                  </button>
+                </form>
+              )}
+            </div>
+          )}
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '10px' }}>
             {citasAdmin.map(appointment => (
@@ -6954,6 +7025,27 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     }
   };
 
+  const toggleQuickTurn = async () => {
+    if (!supabaseConfigured || !supabase || !platformDeveloperConfig) {
+      setDeveloperSettingsError('No se pudo cargar platform_developer_config en Supabase.');
+      return;
+    }
+    setDeveloperSettingsSaving(true);
+    setDeveloperSettingsError('');
+    setDeveloperSettingsMessage('');
+    try {
+      const updated = await updateDeveloperConfigFields(supabase, platformDeveloperConfig, {
+        quick_turn_enabled: platformDeveloperConfig.quick_turn_enabled === false
+      });
+      setPlatformDeveloperConfig(updated);
+      setDeveloperSettingsMessage(`Turno rápido ${updated.quick_turn_enabled !== false ? 'habilitado' : 'deshabilitado'}.`);
+    } catch (error) {
+      setDeveloperSettingsError(error.message || 'No se pudo cambiar el control de turno rápido.');
+    } finally {
+      setDeveloperSettingsSaving(false);
+    }
+  };
+
   const saveDeveloperSettings = async (event) => {
     event.preventDefault();
     setDeveloperSettingsSaving(true);
@@ -7410,6 +7502,10 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
         onToggleProductionShield={supabaseConfigured && !systemSettingsLoading ? handleToggleProductionShield : null}
         shieldSaving={systemSettingsSaving}
         shieldError={systemSettingsError}
+        quickTurnEnabled={platformDeveloperConfig?.quick_turn_enabled !== false}
+        onToggleQuickTurn={supabaseConfigured && platformDeveloperConfig ? toggleQuickTurn : null}
+        quickTurnSaving={developerSettingsSaving}
+        quickTurnError={developerSettingsError}
         saasPlans={saasPlans}
       />
 

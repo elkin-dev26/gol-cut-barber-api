@@ -413,6 +413,16 @@ test('developer can toggle the production shield from global accounts', () => {
   expect(onToggleProductionShield).toHaveBeenCalledTimes(1);
 });
 
+test('developer can toggle quick turns from global accounts', () => {
+  const onToggleQuickTurn = jest.fn();
+  renderTable({ onToggleQuickTurn, quickTurnEnabled: false });
+
+  const quickTurnSwitch = screen.getByRole('switch', { name: 'Turno rápido / sin celular' });
+  expect(quickTurnSwitch).not.toBeChecked();
+  fireEvent.click(quickTurnSwitch);
+  expect(onToggleQuickTurn).toHaveBeenCalledTimes(1);
+});
+
 test('developer exemption control applies to shops and independent profiles, not managed barbers', async () => {
   const onToggleAutoExpirationExempt = jest.fn().mockResolvedValue(undefined);
   renderTable({
