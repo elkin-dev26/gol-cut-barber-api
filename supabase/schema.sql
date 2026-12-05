@@ -255,6 +255,12 @@ create policy "Staff can read permitted profiles"
     or (public.current_staff_role() = 'admin' and tenant_id = public.current_user_tenant_id())
   );
 
+drop policy if exists "Developers manage user profiles" on public.user_profiles;
+create policy "Developers manage user profiles"
+  on public.user_profiles for all to authenticated
+  using (public.current_staff_role() = 'developer')
+  with check (public.current_staff_role() = 'developer');
+
 drop policy if exists "Staff can read permitted booking entities" on public.booking_entities;
 create policy "Staff can read permitted booking entities"
   on public.booking_entities for select to authenticated

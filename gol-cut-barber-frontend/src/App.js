@@ -48,35 +48,131 @@ const saveProfileOverride = (profileId, patch) => {
   }));
 };
 
+const isUuid = value => (
+  typeof value === 'string'
+  && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
+);
+
 const resolveSupabaseProfileId = async (profile) => {
-  const knownProfileId = profile?.authUserId
-    || profile?.user_id
-    || profile?.userId
-    || profile?.profile_id
-    || profile?.profileId;
-  if (knownProfileId) return knownProfileId;
+  const idCandidates = [
+    profile?.authUserId,
+    profile?.user_id,
+    profile?.userId,
+    profile?.profile_id,
+    profile?.profileId,
+    profile?.id
+  ].filter((value, index, values) => isUuid(value) && values.indexOf(value) === index);
+
+  for (const id of idCandidates) {
+    const { data, error } = await supabase
+      .from('user_profiles')
+      .select('id')
+      .eq('id', id)
+      .maybeSingle();
+    if (error) throw error;
+    if (data?.id) return data.id;
+  }
 
   const entityId = profile?.entityId || profile?.entity_id || profile?.id;
-  const username = profile?.profileUsername || profile?.username || profile?.user_name;
-  const email = profile?.email || profile?.authEmail;
-  const lookups = [];
-  if (profile?.id) lookups.push({ id: profile.id });
-  if (entityId && username) lookups.push({ entity_id: entityId, username });
-  if (entityId && email) lookups.push({ entity_id: entityId, email });
-  if (entityId && !username && !email) lookups.push({ entity_id: entityId });
-  if (!entityId && username) lookups.push({ username });
-  if (!entityId && email) lookups.push({ email });
-
-  for (const filters of lookups) {
-    let query = supabase.from('user_profiles').select('id').limit(1);
-    Object.entries(filters).forEach(([column, value]) => {
-      query = query.eq(column, value);
-    });
-    const { data, error } = await query.maybeSingle();
-    if (error && !['42703', 'PGRST204'].includes(error.code)) throw error;
-    if (!error && data?.id) return data.id;
+  if (entityId) {
+    const { data, error } = await supabase
+      .from('user_profiles')
+      .select('id')
+      .eq('entity_id', entityId)
+      .limit(1)
+      .maybeSingle();
+    if (error) throw error;
+    if (data?.id) return data.id;
   }
+
+  const username = profile?.profileUsername || profile?.username || profile?.user_name || profile?.usernameAdmin;
+  if (username) {
+    const { data, error } = await supabase
+      .from('user_profiles')
+      .select('id')
+      .eq('username', username)
+      .maybeSingle();
+    if (error) throw error;
+    if (data?.id) return data.id;
+  }
+
   return null;
+};
+
+const ensureSupabaseProfileId = async (profile) => {
+  const existingId = await resolveSupabaseProfileId(profile);
+  if (existingId) return existingId;
+
+  const entityId = profile?.bookingEntityId || profile?.entityId || profile?.entity_id || profile?.id;
+  let entity = null;
+  if (entityId) {
+    const { data, error } = await supabase
+      .from('booking_entities')
+      .select('id,tenant_id,entity_type,name,user_id')
+      .eq('id', entityId)
+      .maybeSingle();
+    if (error) throw error;
+    entity = data;
+  }
+
+  const authUserId = [
+    profile?.authUserId,
+    profile?.user_id,
+    profile?.userId,
+    profile?.profile_id,
+    profile?.profileId,
+    entity?.user_id
+  ].find(isUuid);
+  if (!authUserId) {
+    throw new Error(`No se puede sincronizar el perfil${entityId ? ` de la entidad ${entityId}` : ''}: no se encontró un ID de usuario de Auth.`);
+  }
+
+  const roleValue = profile?.role;
+  const role = ['developer', 'admin', 'barber', 'independent'].includes(roleValue)
+    ? roleValue
+    : roleValue === 'superadmin'
+      ? 'developer'
+      : roleValue === 'barbero_independiente'
+        || profile?.kind === 'independent'
+        || profile?.esIndependiente === true
+        || entity?.entity_type === 'independent'
+          ? 'independent'
+          : roleValue === 'admin'
+            || profile?.kind === 'tenant'
+            || profile?.esBarberoAdministrador === true
+              ? 'admin'
+              : 'barber';
+  const tenantId = profile?.tenant_id || profile?.tenantId || profile?.sedeId || entity?.tenant_id || null;
+  const resolvedEntityId = role === 'developer'
+    ? null
+    : role === 'admin' || role === 'independent'
+      ? (profile?.entity_id || tenantId)
+      : (profile?.entity_id || profile?.entityId || entity?.id || profile?.id);
+  const displayName = String(
+    profile?.display_name || profile?.nombre || profile?.propietario || profile?.name || entity?.name || profile?.username || ''
+  ).trim();
+  if (!displayName || (role !== 'developer' && (!tenantId || !resolvedEntityId))) {
+    throw new Error('No se puede sincronizar el perfil: faltan el nombre o los datos de sede y entidad requeridos.');
+  }
+
+  const profileRow = {
+    id: authUserId,
+    role,
+    display_name: displayName,
+    tenant_id: role === 'developer' ? null : tenantId,
+    entity_id: resolvedEntityId,
+    ...(profile?.username || profile?.profileUsername || profile?.usernameAdmin
+      ? { username: profile.username || profile.profileUsername || profile.usernameAdmin }
+      : {})
+  };
+  const { data, error } = await supabase
+    .from('user_profiles')
+    .upsert(profileRow, { onConflict: 'id' })
+    .select('id')
+    .maybeSingle();
+  if (error) throw error;
+  if (!data?.id) throw new Error('Supabase no confirmó la sincronización del perfil.');
+  return data.id;
 };
 
 const readSelfManagementTimer = (profileId) => {
@@ -870,15 +966,11 @@ export default function App() {
   }, []);
 
   const persistUserProfileFields = useCallback(async (profile, fields) => {
-    let profileId = profile?.authUserId
-      || profile?.user_id
-      || profile?.userId
-      || profile?.profile_id
-      || profile?.profileId;
+    let profileId = null;
     let remoteError = null;
-    if (supabaseConfigured && !profileId) {
+    if (supabaseConfigured) {
       try {
-        profileId = await resolveSupabaseProfileId(profile);
+        profileId = await ensureSupabaseProfileId(profile);
       } catch (error) {
         remoteError = error;
       }
@@ -893,7 +985,7 @@ export default function App() {
 
     if (supabaseConfigured) {
       if (!profileId && !remoteError) {
-        remoteError = new Error('No se encontró el perfil de Supabase por id, entidad, usuario o correo.');
+        remoteError = new Error('No se encontró el perfil de Supabase por id, entidad o nombre de usuario.');
       } else if (profileId && !remoteError) {
         const { data, error } = await supabase
           .from('user_profiles')
@@ -902,7 +994,7 @@ export default function App() {
           .select('id')
           .maybeSingle();
         if (error) remoteError = error;
-        else if (!data) remoteError = new Error('No se encontró el perfil para guardar los cambios.');
+        else if (!data) remoteError = new Error(`Supabase no confirmó los cambios del perfil ${profileId}.`);
       }
     }
 
@@ -1087,6 +1179,8 @@ export default function App() {
   }, [exitoLogin]);
 
   const cargarSesionSupabase = useCallback(async (session) => {
+    setPlatformDeveloperConfig(null);
+    setDeveloperConfigError('');
     const { data: profile, error: profileError } = await supabase
       .from('user_profiles')
       .select('*')
@@ -1397,6 +1491,8 @@ export default function App() {
       if (event === 'SIGNED_OUT' && active) {
         setUsuarioAutenticado(null);
         setActiveRole('cliente');
+        setPlatformDeveloperConfig(null);
+        setDeveloperConfigError('');
       }
     });
     return () => {
@@ -1486,6 +1582,8 @@ export default function App() {
         if (error) setLoginError('No se pudo cerrar la sesión de forma segura.');
       });
     }
+    setPlatformDeveloperConfig(null);
+    setDeveloperConfigError('');
     sessionStorage.removeItem(DEVELOPER_INSPECTION_SESSION_KEY);
     setUsuarioAutenticado(null);
     setTenantVistaDesarrolladorId(null);
@@ -5248,6 +5346,34 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
   });
   const platformSettingsRequest = useRef(0);
   const tenantsDeBarberia = tenants.filter(tenant => tenant.entityType !== 'independent');
+  const developerSettingsProfileId = usuarioAutenticado?.id
+    || usuarioAutenticado?.username
+    || usuarioAutenticado?.email
+    || '';
+  const developerSettingsSync = useRef({
+    profileId: developerSettingsProfileId,
+    awaitingConfig: !platformDeveloperConfig
+  });
+
+  useEffect(() => {
+    const sync = developerSettingsSync.current;
+    if (sync.profileId !== developerSettingsProfileId) {
+      sync.profileId = developerSettingsProfileId;
+      sync.awaitingConfig = true;
+      setDeveloperSettingsSaving(false);
+      setDeveloperSettingsError('');
+      setDeveloperSettingsMessage('');
+    }
+    if (!platformDeveloperConfig) {
+      sync.awaitingConfig = true;
+      return;
+    }
+    if (sync.awaitingConfig) {
+      setHeartbeatEnabled(platformDeveloperConfig.dev_heartbeat_enabled === true);
+      setInactivityDays(String(platformDeveloperConfig.dev_inactivity_days ?? 30));
+      sync.awaitingConfig = false;
+    }
+  }, [developerSettingsProfileId, platformDeveloperConfig]);
 
   useEffect(() => {
     if (!supabaseConfigured || !supabase) {
@@ -6161,18 +6287,50 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
         return;
       }
     }
+    const accountProfile = {
+      ...account.source,
+      authUserId: account.userId || account.source?.authUserId,
+      id: account.id,
+      entityId: account.kind === 'tenant' || account.source?.esBarberoAdministrador
+        ? account.tenantId
+        : account.id,
+      bookingEntityId: account.id,
+      tenantId: account.tenantId,
+      sedeId: account.tenantId,
+      kind: account.kind,
+      role: account.kind === 'tenant'
+        ? 'admin'
+        : account.kind === 'independent'
+          ? 'independent'
+          : account.source?.esBarberoAdministrador ? 'admin' : 'barber'
+    };
+    const accountProfileId = supabaseConfigured && account.kind !== 'tenant'
+      ? await ensureSupabaseProfileId(accountProfile)
+      : account.userId || account.source?.authUserId;
     const updateAccountAccess = async (action) => {
-      if (!account.userId) return;
+      if (!accountProfileId) return;
       if (supabaseConfigured) {
         await requestStaffApi('/api/staff/credentials', {
           method: 'PATCH',
-          body: JSON.stringify({ userId: account.userId, action })
+          body: JSON.stringify({ userId: accountProfileId, action })
         });
       }
       const accessDisabled = action === 'revoke';
-      setTenants(current => current.map(item => item.authUserId === account.userId ? { ...item, accessDisabled } : item));
-      setBarberos(current => current.map(item => item.authUserId === account.userId ? { ...item, accessDisabled } : item));
-      setPerfilesIndependientes(current => current.map(item => item.authUserId === account.userId ? { ...item, accessDisabled } : item));
+      setTenants(current => current.map(item => (
+        item.authUserId === accountProfileId || (account.kind === 'tenant' && item.id === account.tenantId)
+          ? { ...item, accessDisabled }
+          : item
+      )));
+      setBarberos(current => current.map(item => (
+        item.authUserId === accountProfileId || (account.kind === 'barber' && item.id === account.id)
+          ? { ...item, accessDisabled }
+          : item
+      )));
+      setPerfilesIndependientes(current => current.map(item => (
+        item.authUserId === accountProfileId || (account.kind === 'independent' && item.id === account.id)
+          ? { ...item, accessDisabled }
+          : item
+      )));
     };
     const updateTenant = async (updates) => {
       const updatedTenant = await actualizarTenantServidor(account.tenantId, updates);
@@ -6225,7 +6383,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       return;
     }
 
-    if (account.userId) await updateAccountAccess('revoke');
+    await updateAccountAccess('revoke');
     if (account.kind === 'barber' || account.kind === 'independent') {
       await updateEntity(true);
     }
