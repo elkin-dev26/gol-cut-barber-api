@@ -53,6 +53,25 @@ const isUuid = value => (
   && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value)
 );
 
+const USER_PROFILE_BOOLEAN_FIELDS = new Set([
+  'out_of_hours_paused',
+  'show_chair_rent',
+  'show_plan_info',
+  'barber_self_management'
+]);
+
+export const normalizeUserProfileFields = fields => Object.entries(fields || {}).reduce((normalized, [key, value]) => {
+  if (!USER_PROFILE_BOOLEAN_FIELDS.has(key)) {
+    normalized[key] = value;
+    return normalized;
+  }
+  const booleanValue = key === 'barber_self_management' && value && typeof value === 'object'
+    ? value.enabled
+    : value;
+  normalized[key] = booleanValue === true || booleanValue === 1 || booleanValue === 'true';
+  return normalized;
+}, {});
+
 const resolveSupabaseProfileId = async (profile) => {
   const idCandidates = [
     profile?.authUserId,
@@ -989,7 +1008,7 @@ export default function App() {
       } else if (profileId && !remoteError) {
         const { data, error } = await supabase
           .from('user_profiles')
-          .update(fields)
+          .update(normalizeUserProfileFields(fields))
           .eq('id', profileId)
           .select('id')
           .maybeSingle();
@@ -1320,7 +1339,13 @@ export default function App() {
           ?? localProfile.barberSupplies
           ?? [],
         personalGoals: staff?.personal_goals ?? localProfile.personal_goals ?? [],
-        barberSelfManagement: localProfile.barber_self_management || staff?.barber_self_management || null,
+        barberSelfManagement: localProfile.barber_self_management
+          && typeof localProfile.barber_self_management === 'object'
+          ? localProfile.barber_self_management
+          : {
+            ...readSelfManagementTimer(entity.user_id),
+            enabled: staff?.barber_self_management === true
+          },
         showPlanInfo: tenantMembership.showPlanInfo ?? entity.show_plan_info ?? false,
         uiMode: tenantMembership.uiMode || entity.ui_mode || 'full',
         maxBarbers: Number(tenantMembership.maxBarbers ?? entity.max_barbers) || 4,

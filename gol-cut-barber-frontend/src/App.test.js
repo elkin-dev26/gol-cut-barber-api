@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import App from './App';
+import App, { normalizeUserProfileFields } from './App';
 
 const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
 
@@ -24,6 +24,29 @@ const iniciarSesion = (usuario, clave) => {
   fireEvent.change(screen.getByPlaceholderText('••••••••'), { target: { value: clave } });
   fireEvent.click(screen.getByRole('button', { name: 'Validar Sesión' }));
 };
+
+test('normaliza los booleanos del perfil sin serializar el estado de autogestión', () => {
+  const profileFields = normalizeUserProfileFields({
+    barber_self_management: {
+      enabled: true,
+      hidden: false,
+      expiresAt: '2026-12-31T00:00:00.000Z'
+    },
+    out_of_hours_paused: false,
+    show_chair_rent: 'true',
+    independent_warning_until: '2026-12-31T00:00:00.000Z',
+    chair_rent_type: 'monthly'
+  });
+
+  expect(profileFields).toEqual({
+    barber_self_management: true,
+    out_of_hours_paused: false,
+    show_chair_rent: true,
+    independent_warning_until: '2026-12-31T00:00:00.000Z',
+    chair_rent_type: 'monthly'
+  });
+  expect(typeof profileFields.barber_self_management).toBe('boolean');
+});
 
 test('mantiene el nombre de la plataforma independiente del nombre de la sede', () => {
   localStorage.setItem('gol_cut_dev_config', JSON.stringify({ nombrePlataforma: 'PLATAFORMA ELEGANTE' }));
