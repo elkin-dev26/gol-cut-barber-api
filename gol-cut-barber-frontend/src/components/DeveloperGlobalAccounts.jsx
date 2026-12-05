@@ -112,10 +112,6 @@ export default function DeveloperGlobalAccounts({
   onToggleProductionShield,
   shieldSaving,
   shieldError,
-  quickTurnEnabled = false,
-  onToggleQuickTurn,
-  quickTurnSaving = false,
-  quickTurnError = '',
   saasPlans = []
 }) {
   const [filter, setFilter] = useState('');
@@ -526,6 +522,7 @@ export default function DeveloperGlobalAccounts({
   const renewSubscription = async (account) => {
     const plan = selectedPlans[account.key] || defaultSubscriptionPlan();
     const days = Number(plan.days);
+    const membership = membershipOverrides[account.key] || {};
     const selectedSaasPlanId = Object.prototype.hasOwnProperty.call(selectedSaasPlans, account.key)
       ? selectedSaasPlans[account.key]
       : account.source.saasPlanId || '';
@@ -535,7 +532,6 @@ export default function DeveloperGlobalAccounts({
       return;
     }
     if (account.kind !== 'barber') {
-      const membership = membershipOverrides[account.key] || {};
       const maxBarbers = Number(membership.maxBarbers ?? account.source.maxBarbers ?? (account.kind === 'tenant' ? 4 : 1));
       const priceValue = membership.priceCop ?? account.source.priceCop ?? 0;
       const priceCop = Number(priceValue);
@@ -556,7 +552,8 @@ export default function DeveloperGlobalAccounts({
           saasPlanId: selectedSaasPlanId,
           saasPlanName: selectedSaasPlan?.name || account.source.membershipPlanName || '',
           maxBarbers: Number(membershipOverrides[account.key]?.maxBarbers ?? account.source.maxBarbers) || (account.kind === 'tenant' ? 4 : 1),
-          priceCop: Number(membershipOverrides[account.key]?.priceCop ?? account.source.priceCop) || 0
+          priceCop: Number(membershipOverrides[account.key]?.priceCop ?? account.source.priceCop) || 0,
+          quickTurnEnabled: membership.quickTurnEnabled ?? (account.source.quick_turn_enabled === true)
         } : {})
       });
     } catch (error) {
@@ -600,24 +597,6 @@ export default function DeveloperGlobalAccounts({
           </button>
       </div>
       {shieldError && <p role="alert" style={{ color: '#fca5a5', fontSize: '11px', margin: '-4px 0 12px' }}>{shieldError}</p>}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px', marginBottom: '12px', padding: '8px 10px', border: '1px solid #334155', borderRadius: '7px', backgroundColor: '#020617' }}>
-        <div>
-          <strong style={{ color: '#cbd5e1', fontSize: '11px' }}>Turno rápido / sin celular</strong>
-          <p style={{ margin: '3px 0 0', color: '#64748b', fontSize: '10px' }}>Permite registrar atenciones presenciales sin crear una reserva con datos de contacto.</p>
-        </div>
-        <button
-          type="button"
-          role="switch"
-          aria-label="Turno rápido / sin celular"
-          aria-checked={Boolean(quickTurnEnabled)}
-          disabled={!onToggleQuickTurn || quickTurnSaving}
-          onClick={onToggleQuickTurn}
-          style={{ width: '42px', height: '23px', padding: '3px', border: 0, borderRadius: '999px', backgroundColor: quickTurnEnabled ? '#059669' : '#475569', cursor: !onToggleQuickTurn || quickTurnSaving ? 'not-allowed' : 'pointer', opacity: quickTurnSaving ? 0.6 : 1 }}
-        >
-          <span aria-hidden="true" style={{ display: 'block', width: '17px', height: '17px', borderRadius: '50%', backgroundColor: '#fff', transform: quickTurnEnabled ? 'translateX(19px)' : 'translateX(0)', transition: 'transform 150ms ease' }} />
-        </button>
-      </div>
-      {quickTurnError && <p role="alert" style={{ color: '#fca5a5', fontSize: '11px', margin: '-4px 0 12px' }}>{quickTurnError}</p>}
       <input
         type="search"
         value={filter}
@@ -672,6 +651,21 @@ export default function DeveloperGlobalAccounts({
                         Exento de corte automático
                       </label>
                     )}
+                    {['tenant', 'independent'].includes(account.kind) && (
+                      <label style={{ display: 'flex', alignItems: 'center', gap: '5px', color: '#fbbf24', fontSize: '10px', width: '100%' }}>
+                        <input
+                          type="checkbox"
+                          aria-label={`Turno rápido / sin celular para ${account.name}`}
+                          checked={membershipOverrides[account.key]?.quickTurnEnabled ?? (account.source.quick_turn_enabled === true)}
+                          disabled={busyKey === account.key}
+                          onChange={event => setMembershipOverrides(current => ({
+                            ...current,
+                            [account.key]: { ...current[account.key], quickTurnEnabled: event.target.checked }
+                          }))}
+                        />
+                        Turno rápido / sin celular
+                      </label>
+                    )}
                     <div style={{ minWidth: '170px' }}>
                       <SubscriptionPlanSelector
                         label={`Plan para ${account.name}`}
@@ -692,7 +686,11 @@ export default function DeveloperGlobalAccounts({
                                 setSelectedPlans(current => ({ ...current, [account.key]: { kind: 'preset', days: Number(selected.duration_days) } }));
                                 setMembershipOverrides(current => ({
                                   ...current,
-                                  [account.key]: { maxBarbers: Number(selected.max_barbers), priceCop: Number(selected.price_cop) }
+                                  [account.key]: {
+                                    ...current[account.key],
+                                    maxBarbers: Number(selected.max_barbers),
+                                    priceCop: Number(selected.price_cop)
+                                  }
                                 }));
                               }
                             }}

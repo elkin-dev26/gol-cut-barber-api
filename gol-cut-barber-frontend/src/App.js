@@ -473,6 +473,7 @@ export default function App() {
     return [
       { 
         id: 't1', 
+        quick_turn_enabled: false,
         codigoPublico: 't1',
         nombreBarberia: 'Gol Cut Barber - Sede Principal', 
         nombreAnterior: 'Gol Cut Barber Inicial', 
@@ -491,6 +492,7 @@ export default function App() {
       },
       { 
         id: 't2', 
+        quick_turn_enabled: false,
         codigoPublico: 't2',
         nombreBarberia: 'Barbería Mijares', 
         nombreAnterior: 'Barbería SENA', 
@@ -538,6 +540,7 @@ export default function App() {
     return [
       {
         id: 'indep_tenant',
+        quick_turn_enabled: false,
         nombreBarberia: 'Barbería Independiente (Solista)',
         nombreAnterior: 'Barbería Solista Inicial',
         username: 'independiente',
@@ -1159,6 +1162,7 @@ export default function App() {
         expiresAt: tenant.expires_at,
         subscription_expires_at: tenant.subscription_expires_at,
         auto_expiration_exempt: tenant.auto_expiration_exempt,
+        quick_turn_enabled: tenant.quick_turn_enabled === true,
         autoSubscriptionLocked: evaluateAutoSubscriptionLock(tenant, developerConfig),
         isIndefinite: Boolean(tenant.is_indefinite),
         diasRestantes: diasSuscripcionRestantes({
@@ -1233,6 +1237,7 @@ export default function App() {
         expiresAt: entity.expires_at,
         subscription_expires_at: entity.subscription_expires_at,
         auto_expiration_exempt: entity.auto_expiration_exempt,
+        quick_turn_enabled: entityTenant?.quick_turn_enabled === true,
         autoSubscriptionLocked: evaluateAutoSubscriptionLock(entity, developerConfig),
         isIndefinite: Boolean(entity.is_indefinite),
         lastActiveAt: entity.last_active_at
@@ -1704,6 +1709,7 @@ export default function App() {
             perfilIndependiente={perfilIndependienteActual}
             setPerfilesIndependientes={setPerfilesIndependientes}
             perfilesIndependientes={perfilesIndependientes}
+            tenants={tenants}
             citas={citas}
             onCrearCita={crearCitaDesdePanel}
             onActualizarCita={actualizarCitaPersistida}
@@ -2833,7 +2839,7 @@ function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onE
 
   const handleCorteDirecto = (e) => {
     e.preventDefault();
-    if (platformDeveloperConfig?.quick_turn_enabled === false) return;
+    if (sedeBarbero?.quick_turn_enabled !== true) return;
     const valorFinal = Number(precioRapido);
 
     const nueva = {
@@ -3041,7 +3047,7 @@ function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onE
         </div>
       )}
 
-      {platformDeveloperConfig?.quick_turn_enabled !== false && (
+      {sedeBarbero?.quick_turn_enabled === true && (
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '8px' }}>
           <button type="button" aria-expanded={quickChargeExpanded} onClick={() => setQuickChargeExpanded(expanded => !expanded)} style={{ padding: '10px 14px', fontSize: '0.88rem', fontWeight: '600', border: '1px solid rgba(212, 175, 55, 0.55)', background: '#1a1a1a', color: '#f3f4f6', borderRadius: '8px', cursor: 'pointer' }}>
             {quickChargeExpanded ? 'Cerrar turno rápido' : '＋ Turno rápido / sin celular'}
@@ -3150,7 +3156,7 @@ function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onE
   );
 }
 
-function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependientes, perfilesIndependientes, citas, onCrearCita, onActualizarCita, onEliminarCita, onCerrarSesion, devConfig, platformDeveloperConfig, onRedeemSubscription, currentTime = Date.now(), activeRole, isDeveloperView, uiMode = 'full', showPlanInfo = false, onSaveProfileFields, onAppointmentReceived }) {
+function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependientes, perfilesIndependientes, tenants = [], citas, onCrearCita, onActualizarCita, onEliminarCita, onCerrarSesion, devConfig, platformDeveloperConfig, onRedeemSubscription, currentTime = Date.now(), activeRole, isDeveloperView, uiMode = 'full', showPlanInfo = false, onSaveProfileFields, onAppointmentReceived }) {
   const [servicioNombre, setServicioNombre] = useState('');
   const [servicioPrecio, setServicioPrecio] = useState('');
   const [servicioDuracion, setServicioDuracion] = useState('30 min');
@@ -3179,6 +3185,8 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
   const [quickChargeExpanded, setQuickChargeExpanded] = useState(false);
 
   const independentProfileStorageId = perfilIndependiente.authUserId || perfilIndependiente.id;
+  const tenantActivo = tenants.find(tenant => tenant.id === (perfilIndependiente.sedeId || perfilIndependiente.id))
+    || perfilIndependiente;
 
   const urlWhatsappIndep = `https://wa.me/${devConfig?.whatsappSoporte || '573001234567'}?text=${encodeURIComponent(`Hola, soy ${perfilIndependiente.propietario} de la barbería independiente "${perfilIndependiente.nombreBarberia}" y deseo gestionar mi renovación o soporte.`)}`;
 
@@ -3377,7 +3385,7 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
 
   const handleCobroIndependiente = (e) => {
     e.preventDefault();
-    if (platformDeveloperConfig?.quick_turn_enabled === false) return;
+    if (tenantActivo?.quick_turn_enabled !== true) return;
     const nueva = {
       id: 'c' + Date.now(),
       cliente: metodoPago === 'transferencia' ? 'Cliente (Pago por Transferencia)' : 'Cliente Presencial (Efectivo)',
@@ -3695,7 +3703,7 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
         </div>
       </div>
 
-      {platformDeveloperConfig?.quick_turn_enabled !== false && (
+      {tenantActivo?.quick_turn_enabled === true && (
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '8px' }}>
           <button type="button" aria-expanded={quickChargeExpanded} onClick={() => setQuickChargeExpanded(expanded => !expanded)} style={{ padding: '10px 14px', fontSize: '0.88rem', fontWeight: '600', border: '1px solid rgba(212, 175, 55, 0.55)', background: '#1a1a1a', color: '#f3f4f6', borderRadius: '8px', cursor: 'pointer' }}>
             {quickChargeExpanded ? 'Cerrar turno rápido' : '＋ Turno rápido / sin celular'}
@@ -4169,8 +4177,8 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
   const handleRegisterAdminService = async (event) => {
     event.preventDefault();
     const price = Number(adminServicePrice);
-    if (platformDeveloperConfig?.quick_turn_enabled === false) {
-      setAdminBarberError('La opción de turno rápido está deshabilitada por el desarrollador.');
+    if (tenantActivo?.quick_turn_enabled !== true) {
+      setAdminBarberError('La opción de turno rápido está deshabilitada para esta sede.');
       return;
     }
     if (!adminAsBarberEnabled || !adminBarber?.id || !adminServiceName.trim()
@@ -4792,7 +4800,7 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
             </div>
           </div>
 
-          {platformDeveloperConfig?.quick_turn_enabled !== false && (
+          {tenantActivo?.quick_turn_enabled === true && (
             <div style={{ display: 'grid', justifyItems: 'start', gap: '8px' }}>
               <button type="button" aria-expanded={adminQuickTurnExpanded} onClick={() => setAdminQuickTurnExpanded(expanded => !expanded)} style={{ padding: '10px 14px', fontSize: '0.88rem', fontWeight: '600', border: '1px solid rgba(212, 175, 55, 0.55)', background: '#1a1a1a', color: '#f3f4f6', borderRadius: '8px', cursor: 'pointer' }}>
                 {adminQuickTurnExpanded ? 'Cerrar turno rápido' : '＋ Turno rápido / sin celular'}
@@ -5653,6 +5661,8 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     const defaultBarberLimit = kind === 'tenant' ? 4 : 1;
     const maxBarbers = values.maxBarbers === undefined ? defaultBarberLimit : Number(values.maxBarbers);
     const priceCop = values.priceCop === undefined ? 0 : Number(values.priceCop);
+    const hasQuickTurnSetting = values.quickTurnEnabled !== undefined;
+    const quickTurnEnabled = values.quickTurnEnabled === true;
     if (!Number.isInteger(maxBarbers) || maxBarbers < 1
       || String(values.priceCop).trim() === ''
       || !Number.isFinite(priceCop) || priceCop < 0
@@ -5690,6 +5700,17 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
           .eq('id', account.id);
         if (entityError) throw entityError;
       }
+      if (hasQuickTurnSetting) {
+        const tenantId = kind === 'tenant' ? account.id : (account.sedeId || account.id);
+        const { data: tenantData, error: tenantError } = await supabase
+          .from('tenants')
+          .update({ quick_turn_enabled: quickTurnEnabled })
+          .eq('id', tenantId)
+          .select('id,quick_turn_enabled')
+          .maybeSingle();
+        if (tenantError) throw tenantError;
+        if (!tenantData) throw new Error('No se encontró la sede para guardar Turno rápido / sin celular.');
+      }
     }
 
     const updated = {
@@ -5699,12 +5720,19 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       showPlanInfo: payload.show_plan_info,
       uiMode: payload.ui_mode,
       saasPlanId: payload.saas_plan_id || '',
-      membershipPlanName: payload.saas_plan_name || ''
+      membershipPlanName: payload.saas_plan_name || '',
+      ...(hasQuickTurnSetting ? { quick_turn_enabled: quickTurnEnabled } : {})
     };
     if (kind === 'tenant') {
       setTenants(current => current.map(item => item.id === account.id ? updated : item));
     } else {
       setPerfilesIndependientes(current => current.map(item => item.id === account.id ? updated : item));
+      if (hasQuickTurnSetting) {
+        const tenantId = account.sedeId || account.id;
+        setTenants(current => current.map(item => item.id === tenantId
+          ? { ...item, quick_turn_enabled: quickTurnEnabled }
+          : item));
+      }
     }
   };
 
@@ -6370,7 +6398,8 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
         planId: plan.saasPlanId,
         planName: plan.saasPlanName,
         showPlanInfo: account.source.showPlanInfo,
-        uiMode: account.source.uiMode
+        uiMode: account.source.uiMode,
+        quickTurnEnabled: plan.quickTurnEnabled
       });
     }
 
@@ -7025,27 +7054,6 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     }
   };
 
-  const toggleQuickTurn = async () => {
-    if (!supabaseConfigured || !supabase || !platformDeveloperConfig) {
-      setDeveloperSettingsError('No se pudo cargar platform_developer_config en Supabase.');
-      return;
-    }
-    setDeveloperSettingsSaving(true);
-    setDeveloperSettingsError('');
-    setDeveloperSettingsMessage('');
-    try {
-      const updated = await updateDeveloperConfigFields(supabase, platformDeveloperConfig, {
-        quick_turn_enabled: platformDeveloperConfig.quick_turn_enabled === false
-      });
-      setPlatformDeveloperConfig(updated);
-      setDeveloperSettingsMessage(`Turno rápido ${updated.quick_turn_enabled !== false ? 'habilitado' : 'deshabilitado'}.`);
-    } catch (error) {
-      setDeveloperSettingsError(error.message || 'No se pudo cambiar el control de turno rápido.');
-    } finally {
-      setDeveloperSettingsSaving(false);
-    }
-  };
-
   const saveDeveloperSettings = async (event) => {
     event.preventDefault();
     setDeveloperSettingsSaving(true);
@@ -7502,10 +7510,6 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
         onToggleProductionShield={supabaseConfigured && !systemSettingsLoading ? handleToggleProductionShield : null}
         shieldSaving={systemSettingsSaving}
         shieldError={systemSettingsError}
-        quickTurnEnabled={platformDeveloperConfig?.quick_turn_enabled !== false}
-        onToggleQuickTurn={supabaseConfigured && platformDeveloperConfig ? toggleQuickTurn : null}
-        quickTurnSaving={developerSettingsSaving}
-        quickTurnError={developerSettingsError}
         saasPlans={saasPlans}
       />
 

@@ -108,6 +108,15 @@ test('guarda y recupera cambios del catálogo al volver a iniciar sesión', () =
 });
 
 test('el administrador puede activar su perfil de barbero y sumar un servicio a su producción', async () => {
+  localStorage.setItem('gol_cut_tenants', JSON.stringify([{
+    id: 't1',
+    nombreBarberia: 'Sede Principal',
+    estadoLicencia: 'Activa',
+    diasRestantes: 30,
+    quick_turn_enabled: true,
+    usernameAdmin: 'admin',
+    passwordAdmin: 'admin123'
+  }]));
   render(<App />);
   iniciarSesion('admin', 'admin123');
 
@@ -425,6 +434,13 @@ test('confirmar una cita de hoy actualiza el consolidado y conserva el estado', 
 test('el cobro presencial del barbero se suma al consolidado diario', async () => {
   localStorage.setItem('gol_cut_last_reset', String(Date.now()));
   localStorage.setItem('gol_cut_citas_mes', JSON.stringify([]));
+  localStorage.setItem('gol_cut_tenants', JSON.stringify([{
+    id: 't1',
+    nombreBarberia: 'Sede Principal',
+    estadoLicencia: 'Activa',
+    diasRestantes: 30,
+    quick_turn_enabled: true
+  }]));
 
   render(<App />);
   iniciarSesion('elkin', 'barbero123');
@@ -441,6 +457,13 @@ test('el cobro presencial del barbero se suma al consolidado diario', async () =
   });
 });
 
+test('el turno rápido del barbero vinculado queda oculto si su sede lo tiene deshabilitado', () => {
+  render(<App />);
+  iniciarSesion('elkin', 'barbero123');
+
+  expect(screen.queryByRole('button', { name: '＋ Turno rápido / sin celular' })).not.toBeInTheDocument();
+});
+
 test('el consolidado independiente suma citas completadas y cobros walk-in de hoy', async () => {
   const hoy = new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
   const ayer = new Date(Date.now() - new Date().getTimezoneOffset() * 60000 - 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
@@ -448,6 +471,10 @@ test('el consolidado independiente suma citas completadas y cobros walk-in de ho
   localStorage.setItem('gol_cut_citas_mes', JSON.stringify([
     { id: 'indep-hoy', bookingEntityId: 'indep_tenant', fecha: hoy, precio: 31000, estado: 'completada' },
     { id: 'indep-ayer', bookingEntityId: 'indep_tenant', fecha: ayer, precio: 90000, estado: 'completada' }
+  ]));
+  localStorage.setItem('gol_cut_tenants', JSON.stringify([
+    { id: 't1', nombreBarberia: 'Sede Principal', estadoLicencia: 'Activa', diasRestantes: 30 },
+    { id: 'indep_tenant', nombreBarberia: 'Barbería Independiente', estadoLicencia: 'Activa', diasRestantes: 30, entityType: 'independent', quick_turn_enabled: true }
   ]));
 
   render(<App />);

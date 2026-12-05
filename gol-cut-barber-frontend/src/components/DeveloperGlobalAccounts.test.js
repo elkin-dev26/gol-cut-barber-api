@@ -341,7 +341,8 @@ test('SaaS plan renewal applies its duration, barber cap, and price to the selec
       saasPlanId: 'plan-shop-pro',
       saasPlanName: 'Sede Pro',
       maxBarbers: 8,
-      priceCop: 125000
+      priceCop: 125000,
+      quickTurnEnabled: false
     }
   ));
   await waitFor(() => expect(within(shopRow).getByRole('button', { name: 'Aplicar / renovar' })).not.toBeDisabled());
@@ -413,14 +414,48 @@ test('developer can toggle the production shield from global accounts', () => {
   expect(onToggleProductionShield).toHaveBeenCalledTimes(1);
 });
 
-test('developer can toggle quick turns from global accounts', () => {
-  const onToggleQuickTurn = jest.fn();
-  renderTable({ onToggleQuickTurn, quickTurnEnabled: false });
+test('quick-turn options are account-specific and apply with the renewal action', async () => {
+  const onRenewSubscription = jest.fn().mockResolvedValue(undefined);
+  renderTable({
+    independentProfiles: [{
+      id: 'indep-1',
+      nombreBarberia: 'Perfil Solista',
+      propietario: 'Barbero Solista',
+      estadoLicencia: 'Activa',
+      sedeId: 'indep-1',
+      isIndefinite: true
+    }],
+    onRenewSubscription
+  });
 
-  const quickTurnSwitch = screen.getByRole('switch', { name: 'Turno rápido / sin celular' });
-  expect(quickTurnSwitch).not.toBeChecked();
-  fireEvent.click(quickTurnSwitch);
-  expect(onToggleQuickTurn).toHaveBeenCalledTimes(1);
+  const shopQuickTurn = screen.getByRole('checkbox', {
+    name: 'Turno rápido / sin celular para Sede Central'
+  });
+  const independentQuickTurn = screen.getByRole('checkbox', {
+    name: 'Turno rápido / sin celular para Perfil Solista'
+  });
+  expect(shopQuickTurn).not.toBeChecked();
+  expect(independentQuickTurn).not.toBeChecked();
+
+  fireEvent.click(shopQuickTurn);
+  expect(onRenewSubscription).not.toHaveBeenCalled();
+  const shopRow = screen.getByRole('row', { name: /Administrador de barbería/ });
+  fireEvent.click(within(shopRow).getByRole('button', { name: 'Aplicar / renovar' }));
+  await waitFor(() => expect(onRenewSubscription).toHaveBeenNthCalledWith(
+    1,
+    expect.objectContaining({ kind: 'tenant', id: 'shop-1' }),
+    expect.objectContaining({ quickTurnEnabled: true })
+  ));
+
+  fireEvent.click(independentQuickTurn);
+  const independentRow = screen.getAllByRole('row', { name: /Perfil Solista/ })
+    .find(row => within(row).queryByRole('button', { name: 'Aplicar / renovar' }));
+  fireEvent.click(within(independentRow).getByRole('button', { name: 'Aplicar / renovar' }));
+  await waitFor(() => expect(onRenewSubscription).toHaveBeenNthCalledWith(
+    2,
+    expect.objectContaining({ kind: 'independent', id: 'indep-1' }),
+    expect.objectContaining({ quickTurnEnabled: true })
+  ));
 });
 
 test('developer exemption control applies to shops and independent profiles, not managed barbers', async () => {
