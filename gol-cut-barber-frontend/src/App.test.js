@@ -48,6 +48,89 @@ test('normaliza los booleanos del perfil sin serializar el estado de autogestió
   expect(typeof profileFields.barber_self_management).toBe('boolean');
 });
 
+test('el administrador solo administra autogestión de barberos con permiso habilitado para la sede', async () => {
+  localStorage.setItem('gol_cut_tenants', JSON.stringify([{
+    id: 'shop-1',
+    nombreBarberia: 'Sede Central',
+    estadoLicencia: 'Activa',
+    isIndefinite: true,
+    barberSelfManagementEnabled: true,
+    usernameAdmin: 'admin',
+    passwordAdmin: 'admin123'
+  }]));
+  localStorage.setItem('gol_cut_barberos', JSON.stringify([{
+    id: 'barber-1',
+    nombre: 'Barbero Uno',
+    username: 'barbero',
+    sedeId: 'shop-1',
+    active: true,
+    barberSelfManagement: { enabled: false, hidden: false, paused: false, blocked: false }
+  }]));
+
+  render(<App />);
+  iniciarSesion('admin', 'admin123');
+  fireEvent.click(screen.getByRole('button', { name: 'Barberos & Sillas' }));
+
+  const permissionSwitch = screen.getByRole('checkbox', {
+    name: 'Autogestión / nivel superior para Barbero Uno'
+  });
+  expect(permissionSwitch).not.toBeChecked();
+  fireEvent.click(permissionSwitch);
+
+  await waitFor(() => expect(permissionSwitch).toBeChecked());
+  expect(JSON.parse(localStorage.getItem('gol_cut_profile_overrides_v1'))['barber-1'].barber_self_management)
+    .toEqual(expect.objectContaining({ enabled: true }));
+});
+
+test('oculta el control individual si el desarrollador no habilitó el permiso de sede', () => {
+  localStorage.setItem('gol_cut_tenants', JSON.stringify([{
+    id: 'shop-1',
+    nombreBarberia: 'Sede Central',
+    estadoLicencia: 'Activa',
+    isIndefinite: true,
+    barberSelfManagementEnabled: false,
+    usernameAdmin: 'admin',
+    passwordAdmin: 'admin123'
+  }]));
+  localStorage.setItem('gol_cut_barberos', JSON.stringify([{
+    id: 'barber-1',
+    nombre: 'Barbero Uno',
+    username: 'barbero',
+    sedeId: 'shop-1',
+    active: true
+  }]));
+
+  render(<App />);
+  iniciarSesion('admin', 'admin123');
+  fireEvent.click(screen.getByRole('button', { name: 'Barberos & Sillas' }));
+
+  expect(screen.queryByRole('checkbox', {
+    name: 'Autogestión / nivel superior para Barbero Uno'
+  })).not.toBeInTheDocument();
+  expect(screen.getByText('El permiso de autogestión / nivel superior está deshabilitado por el desarrollador para esta sede.')).toBeInTheDocument();
+});
+
+test('el desarrollador persiste y ve el permiso de autogestión en la sede', async () => {
+  localStorage.setItem('gol_cut_tenants', JSON.stringify([{
+    id: 'shop-1',
+    nombreBarberia: 'Sede Central',
+    estadoLicencia: 'Activa',
+    isIndefinite: true,
+    barberSelfManagementEnabled: false
+  }]));
+
+  render(<App />);
+  iniciarSesion('elkin-dev26', 'elkin2026');
+  fireEvent.click(screen.getByRole('button', {
+    name: 'Activar permiso de autogestión para Sede Central'
+  }));
+
+  await waitFor(() => {
+    expect(screen.getByText('Autogestión / nivel superior: Habilitado')).toBeInTheDocument();
+  });
+  expect(JSON.parse(localStorage.getItem('gol_cut_tenant_self_management_permissions_v1'))['shop-1']).toBe(true);
+});
+
 test('mantiene el nombre de la plataforma independiente del nombre de la sede', () => {
   localStorage.setItem('gol_cut_dev_config', JSON.stringify({ nombrePlataforma: 'PLATAFORMA ELEGANTE' }));
   localStorage.setItem('gol_cut_tenants', JSON.stringify([

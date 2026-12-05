@@ -61,6 +61,25 @@ test('developer accounts show monthly appointment counts and completed revenue',
   expect(barberRow).toHaveTextContent('Sede Central');
 });
 
+test('developer can enable the self-management entitlement per site', async () => {
+  const onToggleSelfManagementAccess = jest.fn().mockResolvedValue(undefined);
+  renderTable({ onToggleSelfManagementAccess });
+
+  const tenantRow = screen.getAllByRole('row', { name: /Sede Central/ })
+    .find(row => within(row).queryByRole('button', { name: 'Activar permiso de autogestión para Sede Central' }));
+  expect(tenantRow).toHaveTextContent('Autogestión / nivel superior: Deshabilitado');
+  fireEvent.click(within(tenantRow).getByRole('button', {
+    name: 'Activar permiso de autogestión para Sede Central'
+  }));
+
+  await waitFor(() => {
+    expect(onToggleSelfManagementAccess).toHaveBeenCalledWith(
+      expect.objectContaining({ kind: 'tenant', id: 'shop-1' }),
+      true
+    );
+  });
+});
+
 test('developer supply breakdown filters by month and estimates wholesale savings and profit', () => {
   renderTable({
     tenants: [{

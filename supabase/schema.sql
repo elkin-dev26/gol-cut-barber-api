@@ -30,6 +30,7 @@ create table if not exists public.user_profiles (
   tenant_id text references public.tenants(id) on delete cascade,
   entity_id text,
   disabled_at timestamptz,
+  barber_self_management boolean not null default false,
   created_at timestamptz not null default now(),
   constraint user_profile_scope check (
     (role = 'developer' and tenant_id is null and entity_id is null)
@@ -54,7 +55,8 @@ create table if not exists public.booking_entities (
 );
 
 alter table public.user_profiles
-  add column if not exists disabled_at timestamptz;
+  add column if not exists disabled_at timestamptz,
+  add column if not exists barber_self_management boolean not null default false;
 
 create table if not exists public.appointments (
   id text primary key,
@@ -142,6 +144,50 @@ as $$
   )
 $$;
 
+create or replace function public.set_barber_self_management_for_tenant(
+  target_profile_id uuid,
+  new_enabled boolean
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  current_tenant text;
+begin
+  if public.current_staff_role() is distinct from 'admin' then
+    raise exception 'Solo el administrador de la sede puede cambiar este permiso.';
+  end if;
+
+  if new_enabled is null then
+    raise exception 'El estado del permiso debe ser verdadero o falso.';
+  end if;
+
+  current_tenant := public.current_user_tenant_id();
+  if current_tenant is null or not exists (
+    select 1
+    from public.tenants
+    where id = current_tenant
+      and app_settings->>'barberSelfManagementEnabled' = 'true'
+  ) then
+    raise exception 'El desarrollador no habilitó el permiso para esta sede.';
+  end if;
+
+  update public.user_profiles
+  set barber_self_management = new_enabled
+  where id = target_profile_id
+    and tenant_id = current_tenant
+    and role = 'barber';
+
+  if not found then
+    raise exception 'No se encontró el perfil de barbero en esta sede.';
+  end if;
+
+  return true;
+end;
+$$;
+
 create or replace function public.consume_booking_rate_limit(
   rate_key_hash text,
   max_requests integer,
@@ -208,6 +254,8 @@ revoke all on function public.consume_booking_rate_limit(text, integer, integer)
 grant execute on function public.consume_booking_rate_limit(text, integer, integer) to service_role;
 revoke all on function public.update_tenant_app_settings(text, jsonb) from public, anon, authenticated;
 grant execute on function public.update_tenant_app_settings(text, jsonb) to service_role;
+revoke all on function public.set_barber_self_management_for_tenant(uuid, boolean) from public, anon;
+grant execute on function public.set_barber_self_management_for_tenant(uuid, boolean) to authenticated;
 
 alter table public.tenants enable row level security;
 alter table public.platform_settings enable row level security;

@@ -29,6 +29,7 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const SELF_MANAGEMENT_TRIAL_MS = 30 * DAY_MS;
 const PROFILE_OVERRIDES_STORAGE_KEY = 'gol_cut_profile_overrides_v1';
 const DEVELOPER_INSPECTION_SESSION_KEY = 'gol_cut_developer_inspection_session';
+const TENANT_SELF_MANAGEMENT_STORAGE_KEY = 'gol_cut_tenant_self_management_permissions_v1';
 
 const readProfileOverrides = () => {
   try {
@@ -46,6 +47,15 @@ const saveProfileOverride = (profileId, patch) => {
     ...overrides,
     [profileId]: { ...(overrides[profileId] || {}), ...patch }
   }));
+};
+
+const readTenantSelfManagementPermissions = () => {
+  try {
+    const stored = JSON.parse(localStorage.getItem(TENANT_SELF_MANAGEMENT_STORAGE_KEY) || '{}');
+    return stored && typeof stored === 'object' && !Array.isArray(stored) ? stored : {};
+  } catch {
+    return {};
+  }
 };
 
 const isUuid = value => (
@@ -1070,6 +1080,98 @@ export default function App() {
     };
   }, []);
 
+  const updateTenantSelfManagementPermission = useCallback(async (tenantId, enabled) => {
+    const tenant = tenants.find(item => item.id === tenantId);
+    if (!tenant) throw new Error('No se encontró la sede para actualizar el permiso de autogestión.');
+    const enabledValue = enabled === true;
+    let appSettings = { ...(tenant.app_settings || {}), barberSelfManagementEnabled: enabledValue };
+
+    if (supabaseConfigured) {
+      const { data: currentTenant, error: readError } = await supabase
+        .from('tenants')
+        .select('app_settings')
+        .eq('id', tenantId)
+        .maybeSingle();
+      if (readError) throw readError;
+      if (!currentTenant) throw new Error('Supabase no encontró la sede que se va a actualizar.');
+      appSettings = {
+        ...(currentTenant.app_settings || {}),
+        barberSelfManagementEnabled: enabledValue
+      };
+      const { data, error } = await supabase
+        .from('tenants')
+        .update({ app_settings: appSettings })
+        .eq('id', tenantId)
+        .select('app_settings')
+        .maybeSingle();
+      if (error) throw error;
+      if (!data) throw new Error('Supabase no confirmó el cambio del permiso de autogestión.');
+      appSettings = data.app_settings || appSettings;
+    }
+
+    let localError = null;
+    try {
+      const savedPermissions = readTenantSelfManagementPermissions();
+      localStorage.setItem(TENANT_SELF_MANAGEMENT_STORAGE_KEY, JSON.stringify({
+        ...savedPermissions,
+        [tenantId]: enabledValue
+      }));
+    } catch (error) {
+      localError = error;
+    }
+    setTenants(current => current.map(item => item.id === tenantId
+      ? {
+        ...item,
+        app_settings: appSettings,
+        barberSelfManagementEnabled: enabledValue
+      }
+      : item));
+    if (localError) {
+      throw new Error(supabaseConfigured
+        ? `El permiso se guardó en Supabase, pero no en este navegador: ${localError.message}`
+        : `No se pudo guardar el permiso en este navegador: ${localError.message}`);
+    }
+  }, [tenants]);
+
+  const updateBarberSelfManagementPermission = useCallback(async (barber, enabled) => {
+    const tenant = tenants.find(item => item.id === barber.sedeId);
+    if (tenant?.barberSelfManagementEnabled !== true) {
+      throw new Error('El desarrollador no habilitó el permiso de autogestión para esta sede.');
+    }
+    const enabledValue = enabled === true;
+    let profileId = barber.authUserId || barber.user_id || barber.userId || barber.profile_id || barber.profileId;
+
+    if (supabaseConfigured) {
+      if (!profileId) profileId = await resolveSupabaseProfileId(barber);
+      if (!profileId) throw new Error('No se encontró el perfil de Supabase de este barbero.');
+      const { data, error } = await supabase.rpc('set_barber_self_management_for_tenant', {
+        target_profile_id: profileId,
+        new_enabled: enabledValue
+      });
+      if (error) throw error;
+      if (data !== true) throw new Error('Supabase no confirmó el permiso del barbero.');
+    }
+
+    const savedState = barber.barberSelfManagement && typeof barber.barberSelfManagement === 'object'
+      ? barber.barberSelfManagement
+      : readSelfManagementTimer(profileId || barber.id);
+    const nextState = { ...savedState, enabled: enabledValue };
+    let localError = null;
+    try {
+      saveProfileOverride(profileId || barber.id, { barber_self_management: nextState });
+    } catch (error) {
+      localError = error;
+    }
+    setBarberos(current => current.map(item => item.id === barber.id
+      ? { ...item, barberSelfManagement: nextState }
+      : item));
+    if (localError) {
+      throw new Error(supabaseConfigured
+        ? `El permiso se guardó en Supabase, pero no en este navegador: ${localError.message}`
+        : localError.message);
+    }
+  }, [tenants]);
+
   const redeemAccountSubscription = useCallback(async (code, target) => {
     if (!supabaseConfigured || !supabase) throw new Error('El canje de PIN requiere una conexión configurada con Supabase.');
     if (!platformDeveloperConfig) throw new Error('No se pudo verificar el modo seguro; el canje quedó bloqueado.');
@@ -1256,6 +1358,7 @@ export default function App() {
       .select('*');
     if (staffError) throw staffError;
     const profilesByUserId = new Map((staffProfiles || []).map(item => [item.id, item]));
+    const localSelfManagementPermissions = readTenantSelfManagementPermissions();
     const mapTenant = (tenant) => {
       const adminProfile = (staffProfiles || []).find(item => item.role === 'admin' && item.tenant_id === tenant.id);
       const adminLocalProfile = adminProfile?.id
@@ -1299,6 +1402,11 @@ export default function App() {
           ?? [],
         authUserId: adminProfile?.id,
         accessDisabled: Boolean(adminProfile?.disabled_at),
+        barberSelfManagementEnabled: typeof tenant.app_settings?.barberSelfManagementEnabled === 'boolean'
+          ? tenant.app_settings.barberSelfManagementEnabled
+          : typeof tenant.barberSelfManagementEnabled === 'boolean'
+            ? tenant.barberSelfManagementEnabled
+            : localSelfManagementPermissions[tenant.id] === true,
         showPlanInfo: tenantMembership.showPlanInfo ?? tenantEntitySettings?.show_plan_info ?? false,
         uiMode: tenantMembership.uiMode || tenantEntitySettings?.ui_mode || 'full',
         maxBarbers: Number(tenantMembership.maxBarbers ?? tenantEntitySettings?.max_barbers) || 4,
@@ -1872,6 +1980,7 @@ export default function App() {
             devConfig={devConfig}
             platformDeveloperConfig={platformDeveloperConfig}
             onRedeemSubscription={redeemAccountSubscription}
+            onToggleBarberSelfManagement={updateBarberSelfManagementPermission}
             licenciaVencida={usuarioAutenticado?.role === 'superadmin' ? false : cuentaBloqueada(tenantActualParaAdmin)}
             showPlanInfo={Boolean(tenantActualParaAdmin?.showPlanInfo)}
             uiMode={tenantActualParaAdmin?.uiMode || 'full'}
@@ -1919,6 +2028,7 @@ export default function App() {
             setCitas={setCitas}
             devConfig={devConfig} 
             setDevConfig={setDevConfig}
+            onToggleTenantSelfManagement={updateTenantSelfManagementPermission}
             guardarConfiguracionPlataforma={guardarConfiguracionPlataforma}
             barberos={barberos}
             setBarberos={setBarberos}
@@ -3877,7 +3987,7 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
   );
 }
 
-function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActualizarCita, onEliminarCita, currentTime, barberos, setBarberos, productos, setProductos, servicios, setServicios, devConfig, platformDeveloperConfig, onRedeemSubscription, licenciaVencida, incentivos, setIncentivos, credencialesAdmin, setCredencialesAdmin, tenantPrincipal, setTenants, tenants, agendaPausadaSede, bookingBlackouts, setBookingBlackouts, chairFeeConfig, setChairFeeConfig, logo, onLogoChange, showPlanInfo = false, uiMode = 'full', membershipPlanName = '', membershipPriceCop = 0, membershipMaxBarbers = 4, membershipExpiresAt }) {
+function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActualizarCita, onEliminarCita, currentTime, barberos, setBarberos, productos, setProductos, servicios, setServicios, devConfig, platformDeveloperConfig, onRedeemSubscription, onToggleBarberSelfManagement, licenciaVencida, incentivos, setIncentivos, credencialesAdmin, setCredencialesAdmin, tenantPrincipal, setTenants, tenants, agendaPausadaSede, bookingBlackouts, setBookingBlackouts, chairFeeConfig, setChairFeeConfig, logo, onLogoChange, showPlanInfo = false, uiMode = 'full', membershipPlanName = '', membershipPriceCop = 0, membershipMaxBarbers = 4, membershipExpiresAt }) {
   const [tab, setTab] = useState('resumen');
   const isDeveloperView = usuario?.role === 'superadmin';
   const isBasicMode = uiMode === 'basic';
@@ -3894,6 +4004,8 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
   const adminAsBarberEnabled = Boolean(adminBarber && adminBarber.active !== false && !adminBarber.pausado);
   const [adminBarberSaving, setAdminBarberSaving] = useState(false);
   const [adminBarberError, setAdminBarberError] = useState('');
+  const [selfManagementPermissionSavingId, setSelfManagementPermissionSavingId] = useState('');
+  const [selfManagementPermissionError, setSelfManagementPermissionError] = useState('');
   const [adminServiceName, setAdminServiceName] = useState(servicios[0]?.nombre || '');
   const [adminServicePrice, setAdminServicePrice] = useState(Number(servicios[0]?.precio) || 0);
   const [adminPaymentMethod, setAdminPaymentMethod] = useState('efectivo');
@@ -4000,6 +4112,20 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
       window.clearInterval(timer);
     };
   }, [tenantActivo?.id]);
+
+  const toggleBarberSelfManagement = async (barber, enabled) => {
+    if (tenantActivo?.barberSelfManagementEnabled !== true || barber.esBarberoAdministrador) return;
+    setSelfManagementPermissionSavingId(barber.id);
+    setSelfManagementPermissionError('');
+    try {
+      if (!onToggleBarberSelfManagement) throw new Error('No está disponible el control de autogestión.');
+      await onToggleBarberSelfManagement(barber, enabled);
+    } catch (error) {
+      setSelfManagementPermissionError(error.message || 'No se pudo actualizar el permiso de autogestión.');
+    } finally {
+      setSelfManagementPermissionSavingId('');
+    }
+  };
 
   const cambiarPausaFueraHorario = async (barber) => {
     const pause = !barber.outOfHoursPaused;
@@ -5110,6 +5236,13 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
             <button type="submit" style={{ backgroundColor: '#f59e0b', color: '#020617', border: 'none', padding: '6px', borderRadius: '4px', fontWeight: 'bold', cursor: 'pointer', fontSize: '11px', gridColumn: '1 / -1' }}>Registrar Nuevo Barbero en {tenantActivo.nombreBarberia}</button>
           </form>
 
+          {tenantActivo?.barberSelfManagementEnabled !== true && (
+            <p role="status" style={{ margin: 0, color: '#94a3b8', fontSize: '10px' }}>
+              El permiso de autogestión / nivel superior está deshabilitado por el desarrollador para esta sede.
+            </p>
+          )}
+          {selfManagementPermissionError && <p role="alert" style={{ margin: 0, color: '#fca5a5', fontSize: '10px' }}>{selfManagementPermissionError}</p>}
+
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: '12px' }}>
             {barberosDeEstaSede.map(b => (
               <div key={b.id} style={{ backgroundColor: '#0f172a', border: '1px solid rgba(245, 158, 11, 0.3)', padding: '12px', borderRadius: '10px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -5123,6 +5256,18 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
                   </p>
                   {b.outOfHoursPaused && <p style={{ margin: '4px 0', color: '#fbbf24', fontSize: '10px' }}>Pausa por horario habitual activa; no afecta silla ni pagos.</p>}
                 </div>
+                {!b.esBarberoAdministrador && tenantActivo?.barberSelfManagementEnabled === true && (
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '7px', color: '#bfdbfe', fontSize: '10px' }}>
+                    <input
+                      type="checkbox"
+                      aria-label={`Autogestión / nivel superior para ${b.nombre}`}
+                      checked={b.barberSelfManagement?.enabled === true}
+                      disabled={selfManagementPermissionSavingId === b.id}
+                      onChange={event => toggleBarberSelfManagement(b, event.target.checked)}
+                    />
+                    {selfManagementPermissionSavingId === b.id ? 'Guardando permiso…' : 'Autogestión / nivel superior'}
+                  </label>
+                )}
                 <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
                   <button type="button" onClick={() => cambiarPausaFueraHorario(b)} disabled={outsideHoursSavingId === b.id} style={{ backgroundColor: b.outOfHoursPaused ? '#065f46' : '#78350f', color: '#fff', border: 'none', padding: '4px 8px', borderRadius: '4px', fontSize: '10px', fontWeight: 'bold', cursor: outsideHoursSavingId === b.id ? 'wait' : 'pointer' }}>
                     {outsideHoursSavingId === b.id ? 'Guardando…' : b.outOfHoursPaused ? 'Reanudar por horario' : 'Pausar por horario'}
@@ -5325,12 +5470,14 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
   );
 }
 
-function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatformDeveloperConfig, currentTime, citas, setCitas, devConfig, setDevConfig, guardarConfiguracionPlataforma, barberos, setBarberos, tenants, setTenants, perfilesIndependientes, setPerfilesIndependientes, onSaveProfileFields, setActiveRole, setTenantVistaDesarrolladorId, setPerfilVistaDesarrolladorId, setBarberoVistaDesarrolladorId, onBeginInspection, setPlatformSettingsError, incentivos, setIncentivos, credencialesAdmin, setCredencialesAdmin, superAdminCreds, setSuperAdminCreds }) {
+function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatformDeveloperConfig, onToggleTenantSelfManagement, currentTime, citas, setCitas, devConfig, setDevConfig, guardarConfiguracionPlataforma, barberos, setBarberos, tenants, setTenants, perfilesIndependientes, setPerfilesIndependientes, onSaveProfileFields, setActiveRole, setTenantVistaDesarrolladorId, setPerfilVistaDesarrolladorId, setBarberoVistaDesarrolladorId, onBeginInspection, setPlatformSettingsError, incentivos, setIncentivos, credencialesAdmin, setCredencialesAdmin, superAdminCreds, setSuperAdminCreds }) {
   const [nombrePlataforma, setNombrePlataforma] = useState(devConfig?.nombrePlataforma || 'GOL CUT BARBER');
   const [whatsapp, setWhatsapp] = useState(devConfig?.whatsappSoporte || '573001234567');
   const [nuevaClaveDesarrollador, setNuevaClaveDesarrollador] = useState('');
   const [confirmarClaveDesarrollador, setConfirmarClaveDesarrollador] = useState('');
   const [cleanupRunning, setCleanupRunning] = useState(false);
+  const [tenantSelfManagementSavingId, setTenantSelfManagementSavingId] = useState('');
+  const [tenantSelfManagementError, setTenantSelfManagementError] = useState('');
   const [systemSettings, setSystemSettings] = useState({
     auto_cleanup_enabled: false,
     production_shield_enabled: false,
@@ -7175,6 +7322,20 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     actualizarEstadoCuenta(id, { licenseStatus }, setTenants, tenants);
   };
 
+  const toggleTenantSelfManagement = async (tenant) => {
+    const enabled = tenant.barberSelfManagementEnabled !== true;
+    setTenantSelfManagementSavingId(tenant.id);
+    setTenantSelfManagementError('');
+    try {
+      if (!onToggleTenantSelfManagement) throw new Error('No está disponible el permiso de autogestión para sedes.');
+      await onToggleTenantSelfManagement(tenant.id, enabled);
+    } catch (error) {
+      setTenantSelfManagementError(error.message || 'No se pudo actualizar el permiso de autogestión de la sede.');
+    } finally {
+      setTenantSelfManagementSavingId('');
+    }
+  };
+
   const toggleBloqueoDesarrolladorTenant = (id) => {
     const account = tenants.find(t => t.id === id);
     if (!account) return;
@@ -7745,6 +7906,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
         canDelete={supabaseConfigured}
         onRenewSubscription={handleRenewSubscription}
         onToggleStatus={handleGlobalAccountStatus}
+        onToggleSelfManagementAccess={(account, enabled) => onToggleTenantSelfManagement(account.id, enabled)}
         onToggleManualLock={handleManualAccountLock}
         onToggleAutoExpirationExempt={handleToggleAutoExpirationExempt}
         onHardDelete={handleHardDeleteAccount}
@@ -7848,6 +8010,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
 
       <div style={{ backgroundColor: '#0f172a', border: '1px solid rgba(245, 158, 11, 0.3)', padding: '16px', borderRadius: '12px' }}>
         <h3 style={{ margin: '0 0 10px 0', color: '#fbbf24', fontSize: '14px' }}>Control SaaS: Sedes Registradas, Temporizadores y Acceso de Administrador</h3>
+        {tenantSelfManagementError && <p role="alert" style={{ color: '#fca5a5', fontSize: '11px' }}>{tenantSelfManagementError}</p>}
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           {tenantsDeBarberia.map(t => (
             <div key={t.id} style={{ backgroundColor: '#020617', padding: '14px', borderRadius: '8px', border: '1px solid #334155', display: 'flex', flexDirection: 'column', gap: '8px' }}>
@@ -7859,8 +8022,20 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
                     {supabaseConfigured ? 'Acceso de administrador administrado por Supabase.' : <>Usuario Admin: <strong>{t.usernameAdmin || 'admin'}</strong> · La contraseña no se muestra.</>}
                   </p>
                   <p style={{ fontSize: '10px', color: '#38bdf8', margin: '2px 0 0 0' }}>Suscripción: <strong>{etiquetaSuscripcion(t, currentTime)}</strong> ({t.estadoLicencia}){t.bloqueadoDesarrollador ? ' · Bloqueo de mantenimiento activo' : ''} · {inactivoPorDias(t, currentTime) ? 'Sin actividad ≥30 días' : 'Actividad reciente'}</p>
+                  <p style={{ fontSize: '10px', color: t.barberSelfManagementEnabled ? '#86efac' : '#94a3b8', margin: '2px 0 0 0' }}>
+                    Permiso de autogestión / nivel superior: <strong>{t.barberSelfManagementEnabled ? 'Habilitado' : 'Deshabilitado'}</strong>
+                  </p>
                 </div>
                 <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    aria-label={`${t.barberSelfManagementEnabled ? 'Desactivar' : 'Activar'} permiso de autogestión de ${t.nombreBarberia}`}
+                    onClick={() => toggleTenantSelfManagement(t)}
+                    disabled={tenantSelfManagementSavingId === t.id}
+                    style={{ backgroundColor: t.barberSelfManagementEnabled ? '#475569' : '#1d4ed8', color: '#fff', border: 'none', padding: '5px 8px', borderRadius: '6px', cursor: tenantSelfManagementSavingId === t.id ? 'wait' : 'pointer', fontSize: '10px', fontWeight: 'bold' }}
+                  >
+                    {tenantSelfManagementSavingId === t.id ? 'Guardando…' : t.barberSelfManagementEnabled ? 'Desactivar sede' : 'Activar sede'}
+                  </button>
                   <button type="button" onClick={() => accederTenantTiempoReal(t)} style={{ backgroundColor: '#3b82f6', color: '#fff', border: 'none', padding: '5px 8px', borderRadius: '6px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>Ver</button>
                   <button type="button" onClick={() => iniciarEdicionTenant(t)} style={{ backgroundColor: '#f59e0b', color: '#020617', border: 'none', padding: '5px 8px', borderRadius: '6px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>{supabaseConfigured ? 'Editar nombre' : 'Editar Clave Admin'}</button>
                   <button type="button" onClick={() => iniciarEdicionMembresia(t, 'tenant')} style={{ backgroundColor: '#7c3aed', color: '#fff', border: 'none', padding: '5px 8px', borderRadius: '6px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>Plan / interfaz</button>

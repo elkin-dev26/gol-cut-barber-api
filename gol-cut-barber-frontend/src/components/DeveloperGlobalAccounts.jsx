@@ -115,6 +115,7 @@ export default function DeveloperGlobalAccounts({
   canDelete,
   onRenewSubscription,
   onToggleStatus,
+  onToggleSelfManagementAccess,
   onToggleManualLock,
   onToggleAutoExpirationExempt,
   onHardDelete,
@@ -510,6 +511,17 @@ export default function DeveloperGlobalAccounts({
     }
   };
 
+  const toggleSelfManagementAccess = async (account) => {
+    setBusyKey(account.key);
+    try {
+      await onToggleSelfManagementAccess(account, account.source.barberSelfManagementEnabled !== true);
+    } catch (error) {
+      window.alert(error.message || 'No se pudo actualizar el permiso de autogestión de la sede.');
+    } finally {
+      setBusyKey('');
+    }
+  };
+
   const toggleManualLock = async (account) => {
     setBusyKey(account.key);
     try {
@@ -652,6 +664,20 @@ export default function DeveloperGlobalAccounts({
                 <td style={{ padding: '9px 8px', whiteSpace: 'nowrap' }}>{currencyFormatter.format(account.stats.income)}</td>
                 <td style={{ padding: '9px 8px' }}>
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: '5px' }}>
+                    {account.kind === 'tenant' && onToggleSelfManagementAccess && (
+                      <div style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', color: account.source.barberSelfManagementEnabled ? '#86efac' : '#94a3b8', fontSize: '10px' }}>
+                        <span>Autogestión / nivel superior: {account.source.barberSelfManagementEnabled ? 'Habilitado' : 'Deshabilitado'}</span>
+                        <button
+                          type="button"
+                          aria-label={`${account.source.barberSelfManagementEnabled ? 'Desactivar' : 'Activar'} permiso de autogestión para ${account.name}`}
+                          onClick={() => toggleSelfManagementAccess(account)}
+                          disabled={busyKey === account.key}
+                          style={{ backgroundColor: account.source.barberSelfManagementEnabled ? '#475569' : '#1d4ed8', color: '#fff', border: 0, padding: '5px 7px', borderRadius: '5px', cursor: busyKey === account.key ? 'wait' : 'pointer', fontSize: '10px', fontWeight: 'bold' }}
+                        >
+                          {busyKey === account.key ? 'Guardando…' : account.source.barberSelfManagementEnabled ? 'Desactivar sede' : 'Activar sede'}
+                        </button>
+                      </div>
+                    )}
                     {onToggleAutoExpirationExempt && ['tenant', 'independent'].includes(account.kind) && (
                       <label style={{ display: 'flex', alignItems: 'center', gap: '5px', color: '#fbbf24', fontSize: '10px', width: '100%' }}>
                         <input
