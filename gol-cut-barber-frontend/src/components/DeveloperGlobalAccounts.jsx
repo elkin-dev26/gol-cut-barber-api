@@ -93,6 +93,19 @@ const withResolvedUserId = (account) => ({
     || null
 });
 
+const describeError = (error) => {
+  const message = typeof error === 'string' ? error : error?.message;
+  const details = error?.details;
+  const hint = error?.hint;
+  const code = error?.code;
+  return [
+    message,
+    details && `Detalle: ${details}`,
+    hint && `Sugerencia: ${hint}`,
+    code && `Código: ${code}`
+  ].filter(Boolean).join('\n') || 'No se recibió detalle del error.';
+};
+
 export default function DeveloperGlobalAccounts({
   tenants,
   barbers,
@@ -557,7 +570,7 @@ export default function DeveloperGlobalAccounts({
         } : {})
       });
     } catch (error) {
-      window.alert(error.message || 'No se pudo renovar la suscripción.');
+      window.alert(`No se pudo aplicar o renovar la cuenta:\n${describeError(error)}`);
     } finally {
       setBusyKey('');
     }

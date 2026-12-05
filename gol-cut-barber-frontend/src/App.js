@@ -6379,18 +6379,6 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     let updatedEntity;
     let updatedTenant;
 
-    if (supabaseConfigured && account.kind === 'barber') {
-      const result = await requestStaffApi('/api/staff/update', {
-        method: 'PATCH',
-        body: JSON.stringify({ entityId: account.id, ...subscriptionPatch })
-      });
-      updatedEntity = result.entity;
-    } else if (supabaseConfigured) {
-      const result = await actualizarTenantServidor(account.tenantId, subscriptionPatch);
-      updatedTenant = result;
-      updatedEntity = result?.entity;
-    }
-
     if (account.kind !== 'barber' && plan.maxBarbers !== undefined) {
       await persistAccountMembership(account.source, account.kind, {
         maxBarbers: plan.maxBarbers,
@@ -6398,14 +6386,70 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
         planId: plan.saasPlanId,
         planName: plan.saasPlanName,
         showPlanInfo: account.source.showPlanInfo,
-        uiMode: account.source.uiMode,
-        quickTurnEnabled: plan.quickTurnEnabled
+        uiMode: account.source.uiMode === 'basic' ? 'basic' : 'full'
       });
     }
 
+    if (supabaseConfigured && account.kind === 'barber') {
+      const result = await requestStaffApi('/api/staff/update', {
+        method: 'PATCH',
+        body: JSON.stringify({ entityId: account.id, ...subscriptionPatch })
+      });
+      updatedEntity = result.entity;
+    } else if (supabaseConfigured && ['tenant', 'independent'].includes(account.kind)) {
+      if (account.kind === 'independent') {
+        const { data, error } = await supabase
+          .from('booking_entities')
+          .update({
+            expires_at: expiresAt,
+            is_indefinite: plan.isIndefinite === true,
+            auto_expiration_exempt: account.source.auto_expiration_exempt === true
+          })
+          .eq('id', account.id)
+          .select('id,expires_at,is_indefinite,auto_expiration_exempt')
+          .maybeSingle();
+        if (error) throw error;
+        if (!data) throw new Error('No se encontró el perfil independiente para guardar la vigencia.');
+        updatedEntity = data;
+      }
+
+      try {
+        const { data, error } = await supabase
+          .from('tenants')
+          .update({
+            expires_at: expiresAt,
+            is_indefinite: plan.isIndefinite === true,
+            auto_expiration_exempt: account.source.auto_expiration_exempt === true,
+            license_status: account.source.estadoLicencia === 'Activa' ? 'active' : 'paused',
+            quick_turn_enabled: plan.quickTurnEnabled === true
+          })
+          .eq('id', account.tenantId)
+          .select('id,expires_at,is_indefinite,auto_expiration_exempt,license_status,quick_turn_enabled')
+          .maybeSingle();
+        if (error) throw error;
+        if (!data) throw new Error('No se encontró la sede para guardar la renovación.');
+        updatedTenant = data;
+      } catch (tenantError) {
+        if (updatedEntity) {
+          const { error: rollbackError } = await supabase
+            .from('booking_entities')
+            .update({
+              expires_at: account.source.expiresAt ?? null,
+              is_indefinite: account.source.isIndefinite === true,
+              auto_expiration_exempt: account.source.auto_expiration_exempt === true
+            })
+            .eq('id', account.id);
+          if (rollbackError) {
+            throw new Error(`No se guardó la renovación de la sede (${tenantError.message}), y tampoco se pudo restaurar la vigencia independiente (${rollbackError.message}).`);
+          }
+        }
+        throw tenantError;
+      }
+    }
+
     const savedExpiresAt = updatedEntity?.expires_at
-      || updatedTenant?.expires_at
-      || expiresAt;
+      ?? updatedTenant?.expires_at
+      ?? expiresAt;
     const savedIsIndefinite = updatedEntity?.is_indefinite
       ?? updatedTenant?.is_indefinite
       ?? plan.isIndefinite;
@@ -6413,6 +6457,17 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       ...item,
       expiresAt: savedExpiresAt,
       isIndefinite: savedIsIndefinite,
+      ...(account.kind !== 'barber' ? {
+        estadoLicencia: updatedTenant
+          ? (updatedTenant.license_status === 'active' ? 'Activa' : 'Pausada')
+          : account.source.estadoLicencia,
+        auto_expiration_exempt: updatedTenant
+          ? updatedTenant.auto_expiration_exempt === true
+          : account.source.auto_expiration_exempt === true,
+        quick_turn_enabled: updatedTenant
+          ? updatedTenant.quick_turn_enabled === true
+          : plan.quickTurnEnabled === true
+      } : {}),
       diasRestantes: savedIsIndefinite
         ? null
         : Math.max(0, Math.ceil((new Date(savedExpiresAt).getTime() - currentTime) / DAY_MS))

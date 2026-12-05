@@ -182,6 +182,63 @@ test('el desarrollador puede abrir la sede específica seleccionada para reparar
   expect(screen.getByRole('heading', { name: 'Credenciales de Administrador (Sede Dos)' })).toBeInTheDocument();
 });
 
+test('renovar desde SuperAdmin conserva estado y guarda turno rápido por sede e independiente', async () => {
+  localStorage.setItem('gol_cut_tenants', JSON.stringify([
+    {
+      id: 'shop-1',
+      nombreBarberia: 'Sede Central',
+      estadoLicencia: 'Activa',
+      diasRestantes: 30,
+      quick_turn_enabled: false
+    },
+    {
+      id: 'independent-1',
+      nombreBarberia: 'Perfil Solista',
+      entityType: 'independent',
+      estadoLicencia: 'Activa',
+      isIndefinite: true,
+      quick_turn_enabled: false
+    }
+  ]));
+  localStorage.setItem('gol_cut_perfiles_independientes', JSON.stringify([{
+    id: 'independent-1',
+    sedeId: 'independent-1',
+    nombreBarberia: 'Perfil Solista',
+    estadoLicencia: 'Activa',
+    isIndefinite: true,
+    quick_turn_enabled: false
+  }]));
+
+  const firstRender = render(<App />);
+  iniciarSesion('elkin-dev26', 'elkin2026');
+
+  const shopRow = screen.getAllByRole('row', { name: /Sede Central/ })
+    .find(row => within(row).queryByRole('button', { name: 'Aplicar / renovar' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Turno rápido / sin celular para Sede Central' }));
+  fireEvent.click(within(shopRow).getByRole('button', { name: 'Aplicar / renovar' }));
+  await waitFor(() => expect(JSON.parse(localStorage.getItem('gol_cut_tenants'))
+    .find(tenant => tenant.id === 'shop-1')).toEqual(expect.objectContaining({
+    estadoLicencia: 'Activa',
+    quick_turn_enabled: true
+  })));
+
+  const independentRow = screen.getAllByRole('row', { name: /Perfil Solista/ })
+    .find(row => within(row).queryByRole('button', { name: 'Aplicar / renovar' }));
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Turno rápido / sin celular para Perfil Solista' }));
+  fireEvent.click(within(independentRow).getByRole('button', { name: 'Aplicar / renovar' }));
+  await waitFor(() => expect(JSON.parse(localStorage.getItem('gol_cut_perfiles_independientes'))[0])
+    .toEqual(expect.objectContaining({
+      estadoLicencia: 'Activa',
+      quick_turn_enabled: true
+    })));
+
+  firstRender.unmount();
+  render(<App />);
+  iniciarSesion('elkin-dev26', 'elkin2026');
+  expect(screen.getByRole('checkbox', { name: 'Turno rápido / sin celular para Sede Central' })).toBeChecked();
+  expect(screen.getByRole('checkbox', { name: 'Turno rápido / sin celular para Perfil Solista' })).toBeChecked();
+});
+
 test('el desarrollador entra al panel del barbero vinculado y ve solo sus citas e insumos', () => {
   localStorage.setItem('gol_cut_tenants', JSON.stringify([
     { id: 't1', nombreBarberia: 'Sede Uno', estadoLicencia: 'Activa', isIndefinite: true },

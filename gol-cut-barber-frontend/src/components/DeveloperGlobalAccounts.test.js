@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { act } from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import DeveloperGlobalAccounts from './DeveloperGlobalAccounts';
 
@@ -310,6 +310,29 @@ test('developer renewal sends the selected finite duration for the exact account
     { subscriptionDays: 60, isIndefinite: false }
   ));
   await waitFor(() => expect(within(barberRow).getByRole('button', { name: 'Aplicar / renovar' })).not.toBeDisabled());
+});
+
+test('developer renewal shows the database error details and restores the action button', async () => {
+  const onRenewSubscription = jest.fn().mockRejectedValue({
+    message: 'No se pudo actualizar tenants.',
+    details: 'new row violates row-level security policy',
+    code: '42501'
+  });
+  const alertSpy = jest.spyOn(window, 'alert').mockImplementation(() => {});
+  renderTable({ onRenewSubscription });
+
+  const shopRow = screen.getByRole('row', { name: /Administrador de barbería/ });
+  const renewButton = within(shopRow).getByRole('button', { name: 'Aplicar / renovar' });
+  await act(async () => {
+    fireEvent.click(renewButton);
+    await Promise.resolve();
+  });
+
+  await waitFor(() => expect(alertSpy).toHaveBeenCalledWith(
+    'No se pudo aplicar o renovar la cuenta:\nNo se pudo actualizar tenants.\nDetalle: new row violates row-level security policy\nCódigo: 42501'
+  ));
+  await waitFor(() => expect(renewButton).not.toBeDisabled());
+  alertSpy.mockRestore();
 });
 
 test('SaaS plan renewal applies its duration, barber cap, and price to the selected shop only', async () => {
