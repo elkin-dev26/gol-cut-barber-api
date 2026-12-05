@@ -219,7 +219,14 @@ test('renovar desde SuperAdmin conserva estado y guarda turno rápido por sede e
   await waitFor(() => expect(JSON.parse(localStorage.getItem('gol_cut_tenants'))
     .find(tenant => tenant.id === 'shop-1')).toEqual(expect.objectContaining({
     estadoLicencia: 'Activa',
-    quick_turn_enabled: true
+    quick_turn_enabled: true,
+    app_settings: expect.objectContaining({
+      saasMembership: expect.objectContaining({
+        maxBarbers: 4,
+        priceCop: 0,
+        uiMode: 'full'
+      })
+    })
   })));
 
   const independentRow = screen.getAllByRole('row', { name: /Perfil Solista/ })

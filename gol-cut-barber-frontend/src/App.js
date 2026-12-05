@@ -1149,6 +1149,7 @@ export default function App() {
         ? readProfileOverrides()[adminProfile.id] || {}
         : {};
       const tenantEntitySettings = (entityRows || []).find(item => item.tenant_id === tenant.id && item.entity_type === 'barber');
+      const tenantMembership = tenant.app_settings?.saasMembership || {};
       const lastActiveAt = adminProfile?.id === profile.id
         ? activityResult.lastActiveAt
         : adminProfile?.last_active_at || adminProfile?.created_at || null;
@@ -1175,6 +1176,7 @@ export default function App() {
         agendaPausada: false,
         mensajePausaGeneral: MENSAJE_PAUSA_SEDE,
         globalTimer: { ...TURNOS_DISPONIBLES },
+        app_settings: tenant.app_settings || {},
         bookingBlackouts: tenant.booking_blackouts || [],
         logo: tenant.app_settings?.logo || '',
         barberSupplies: adminProfile?.barber_supplies
@@ -1184,12 +1186,12 @@ export default function App() {
           ?? [],
         authUserId: adminProfile?.id,
         accessDisabled: Boolean(adminProfile?.disabled_at),
-        showPlanInfo: adminProfile?.show_plan_info ?? tenantEntitySettings?.show_plan_info ?? false,
-        uiMode: adminProfile?.ui_mode || tenantEntitySettings?.ui_mode || 'full',
-        maxBarbers: Number(adminProfile?.max_barbers ?? tenantEntitySettings?.max_barbers) || 4,
-        priceCop: Number(adminProfile?.price_cop ?? tenantEntitySettings?.price_cop) || 0,
-        saasPlanId: adminProfile?.saas_plan_id || tenantEntitySettings?.saas_plan_id || '',
-        membershipPlanName: adminProfile?.saas_plan_name || tenantEntitySettings?.saas_plan_name || ''
+        showPlanInfo: tenantMembership.showPlanInfo ?? tenantEntitySettings?.show_plan_info ?? false,
+        uiMode: tenantMembership.uiMode || tenantEntitySettings?.ui_mode || 'full',
+        maxBarbers: Number(tenantMembership.maxBarbers ?? tenantEntitySettings?.max_barbers) || 4,
+        priceCop: Number(tenantMembership.priceCop ?? tenantEntitySettings?.price_cop) || 0,
+        saasPlanId: tenantMembership.saasPlanId || tenantEntitySettings?.saas_plan_id || '',
+        membershipPlanName: tenantMembership.saasPlanName || tenantEntitySettings?.saas_plan_name || ''
       };
     };
     const mappedTenants = tenantRows.map(mapTenant);
@@ -1197,6 +1199,7 @@ export default function App() {
       const staff = profilesByUserId.get(entity.user_id);
       const localProfile = readProfileOverrides()[entity.user_id] || {};
       const entityTenant = tenantRows.find(tenant => tenant.id === entity.tenant_id);
+      const tenantMembership = entityTenant?.app_settings?.saasMembership || {};
       return {
         id: entity.id,
         entityId: entity.id,
@@ -1224,12 +1227,12 @@ export default function App() {
           ?? [],
         personalGoals: staff?.personal_goals ?? localProfile.personal_goals ?? [],
         barberSelfManagement: localProfile.barber_self_management || staff?.barber_self_management || null,
-        showPlanInfo: staff?.show_plan_info ?? entity.show_plan_info ?? false,
-        uiMode: staff?.ui_mode || entity.ui_mode || 'full',
-        maxBarbers: Number(staff?.max_barbers ?? entity.max_barbers) || 4,
-        priceCop: Number(staff?.price_cop ?? entity.price_cop) || 0,
-        saasPlanId: staff?.saas_plan_id || entity.saas_plan_id || '',
-        membershipPlanName: staff?.saas_plan_name || entity.saas_plan_name || '',
+        showPlanInfo: tenantMembership.showPlanInfo ?? entity.show_plan_info ?? false,
+        uiMode: tenantMembership.uiMode || entity.ui_mode || 'full',
+        maxBarbers: Number(tenantMembership.maxBarbers ?? entity.max_barbers) || 4,
+        priceCop: Number(tenantMembership.priceCop ?? entity.price_cop) || 0,
+        saasPlanId: tenantMembership.saasPlanId || entity.saas_plan_id || '',
+        membershipPlanName: tenantMembership.saasPlanName || entity.saas_plan_name || '',
         estadoLicencia: entityTenant?.license_status === 'active' ? 'Activa' : 'Pausada',
         bloqueadoDesarrollador: Boolean(entityTenant?.developer_blocked),
         authUserId: entity.user_id || staff?.id,
@@ -5670,69 +5673,61 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     ) {
       throw new Error('El cupo, precio o modo de interfaz de la membresía no es válido.');
     }
-    const payload = {
-      max_barbers: maxBarbers,
-      price_cop: priceCop,
-      show_plan_info: Boolean(values.showPlanInfo),
-      ui_mode: values.uiMode === 'basic' ? 'basic' : 'full',
-      saas_plan_id: values.planId || null,
-      saas_plan_name: values.planName || null
+    const membershipSettings = {
+      maxBarbers,
+      priceCop,
+      showPlanInfo: Boolean(values.showPlanInfo),
+      uiMode: values.uiMode === 'basic' ? 'basic' : 'full',
+      saasPlanId: values.planId || '',
+      saasPlanName: values.planName || ''
     };
+    const tenantId = kind === 'tenant' ? account.id : (account.sedeId || account.id);
+    const currentTenant = tenants.find(item => item.id === tenantId);
+    const currentAppSettings = currentTenant?.app_settings || account.app_settings || {};
+    let appSettings = {
+      ...currentAppSettings,
+      saasMembership: {
+        ...(currentAppSettings.saasMembership || {}),
+        ...membershipSettings
+      }
+    };
+    let savedQuickTurnEnabled = quickTurnEnabled;
     if (supabaseConfigured) {
-      if (!account?.authUserId) throw new Error('No se encontró el perfil de Supabase que recibirá la membresía.');
+      const tenantUpdate = {
+        app_settings: appSettings,
+        ...(hasQuickTurnSetting ? { quick_turn_enabled: quickTurnEnabled } : {})
+      };
       const { data, error } = await supabase
-        .from('user_profiles')
-        .update(payload)
-        .eq('id', account.authUserId)
-        .select('id')
+        .from('tenants')
+        .update(tenantUpdate)
+        .eq('id', tenantId)
+        .select('id,app_settings,quick_turn_enabled')
         .maybeSingle();
       if (error) throw error;
-      if (!data) throw new Error('No se pudo guardar la configuración de membresía del perfil.');
-      if (kind === 'independent' && account.id) {
-        const { error: entityError } = await supabase
-          .from('booking_entities')
-          .update({
-            max_barbers: payload.max_barbers,
-            price_cop: payload.price_cop,
-            saas_plan_id: payload.saas_plan_id,
-            saas_plan_name: payload.saas_plan_name
-          })
-          .eq('id', account.id);
-        if (entityError) throw entityError;
-      }
-      if (hasQuickTurnSetting) {
-        const tenantId = kind === 'tenant' ? account.id : (account.sedeId || account.id);
-        const { data: tenantData, error: tenantError } = await supabase
-          .from('tenants')
-          .update({ quick_turn_enabled: quickTurnEnabled })
-          .eq('id', tenantId)
-          .select('id,quick_turn_enabled')
-          .maybeSingle();
-        if (tenantError) throw tenantError;
-        if (!tenantData) throw new Error('No se encontró la sede para guardar Turno rápido / sin celular.');
-      }
+      if (!data) throw new Error('No se encontró la sede para guardar la membresía.');
+      if (data.app_settings) appSettings = data.app_settings;
+      if (hasQuickTurnSetting) savedQuickTurnEnabled = data.quick_turn_enabled === true;
     }
 
     const updated = {
       ...account,
-      maxBarbers: payload.max_barbers,
-      priceCop: payload.price_cop,
-      showPlanInfo: payload.show_plan_info,
-      uiMode: payload.ui_mode,
-      saasPlanId: payload.saas_plan_id || '',
-      membershipPlanName: payload.saas_plan_name || '',
-      ...(hasQuickTurnSetting ? { quick_turn_enabled: quickTurnEnabled } : {})
+      app_settings: appSettings,
+      ...membershipSettings,
+      membershipPlanName: membershipSettings.saasPlanName,
+      ...(hasQuickTurnSetting ? { quick_turn_enabled: savedQuickTurnEnabled } : {})
     };
     if (kind === 'tenant') {
       setTenants(current => current.map(item => item.id === account.id ? updated : item));
     } else {
       setPerfilesIndependientes(current => current.map(item => item.id === account.id ? updated : item));
-      if (hasQuickTurnSetting) {
-        const tenantId = account.sedeId || account.id;
-        setTenants(current => current.map(item => item.id === tenantId
-          ? { ...item, quick_turn_enabled: quickTurnEnabled }
-          : item));
-      }
+      setTenants(current => current.map(item => item.id === tenantId
+        ? {
+          ...item,
+          app_settings: appSettings,
+          ...membershipSettings,
+          ...(hasQuickTurnSetting ? { quick_turn_enabled: savedQuickTurnEnabled } : {})
+        }
+        : item));
     }
   };
 
@@ -6376,19 +6371,30 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     const expiresAt = plan.isIndefinite
       ? null
       : new Date(baseTime.getTime() + Number(plan.subscriptionDays) * DAY_MS).toISOString();
+    const tenantId = account.kind === 'tenant' ? account.id : (account.sedeId || account.tenantId);
+    const currentTenant = tenants.find(item => item.id === tenantId);
+    const currentAppSettings = currentTenant?.app_settings || {};
+    const membershipSettings = account.kind !== 'barber' && plan.maxBarbers !== undefined
+      ? {
+        maxBarbers: Number(plan.maxBarbers),
+        priceCop: Number(plan.priceCop) || 0,
+        showPlanInfo: Boolean(account.source.showPlanInfo),
+        uiMode: account.source.uiMode === 'basic' ? 'basic' : 'full',
+        saasPlanId: plan.saasPlanId || '',
+        saasPlanName: plan.saasPlanName || ''
+      }
+      : null;
+    const appSettings = membershipSettings
+      ? {
+        ...currentAppSettings,
+        saasMembership: {
+          ...(currentAppSettings.saasMembership || {}),
+          ...membershipSettings
+        }
+      }
+      : currentAppSettings;
     let updatedEntity;
     let updatedTenant;
-
-    if (account.kind !== 'barber' && plan.maxBarbers !== undefined) {
-      await persistAccountMembership(account.source, account.kind, {
-        maxBarbers: plan.maxBarbers,
-        priceCop: plan.priceCop,
-        planId: plan.saasPlanId,
-        planName: plan.saasPlanName,
-        showPlanInfo: account.source.showPlanInfo,
-        uiMode: account.source.uiMode === 'basic' ? 'basic' : 'full'
-      });
-    }
 
     if (supabaseConfigured && account.kind === 'barber') {
       const result = await requestStaffApi('/api/staff/update', {
@@ -6417,6 +6423,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
         const { data, error } = await supabase
           .from('tenants')
           .update({
+            app_settings: appSettings,
             expires_at: expiresAt,
             is_indefinite: plan.isIndefinite === true,
             auto_expiration_exempt: account.source.auto_expiration_exempt === true,
@@ -6424,7 +6431,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
             quick_turn_enabled: plan.quickTurnEnabled === true
           })
           .eq('id', account.tenantId)
-          .select('id,expires_at,is_indefinite,auto_expiration_exempt,license_status,quick_turn_enabled')
+          .select('id,app_settings,expires_at,is_indefinite,auto_expiration_exempt,license_status,quick_turn_enabled')
           .maybeSingle();
         if (error) throw error;
         if (!data) throw new Error('No se encontró la sede para guardar la renovación.');
@@ -6458,6 +6465,11 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       expiresAt: savedExpiresAt,
       isIndefinite: savedIsIndefinite,
       ...(account.kind !== 'barber' ? {
+        app_settings: updatedTenant?.app_settings || appSettings,
+        ...(membershipSettings || {}),
+        membershipPlanName: membershipSettings?.saasPlanName
+          || item.membershipPlanName
+          || '',
         estadoLicencia: updatedTenant
           ? (updatedTenant.license_status === 'active' ? 'Activa' : 'Pausada')
           : account.source.estadoLicencia,
