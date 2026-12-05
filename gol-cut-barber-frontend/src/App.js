@@ -3043,7 +3043,7 @@ function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onE
 
       {platformDeveloperConfig?.quick_turn_enabled !== false && (
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '8px' }}>
-          <button type="button" aria-expanded={quickChargeExpanded} onClick={() => setQuickChargeExpanded(expanded => !expanded)} style={{ backgroundColor: 'transparent', color: '#94a3b8', border: '1px solid #334155', borderRadius: '6px', padding: '5px 8px', cursor: 'pointer', fontSize: '10px' }}>
+          <button type="button" aria-expanded={quickChargeExpanded} onClick={() => setQuickChargeExpanded(expanded => !expanded)} style={{ padding: '10px 14px', fontSize: '0.88rem', fontWeight: '600', border: '1px solid rgba(212, 175, 55, 0.55)', background: '#1a1a1a', color: '#f3f4f6', borderRadius: '8px', cursor: 'pointer' }}>
             {quickChargeExpanded ? 'Cerrar turno rápido' : '＋ Turno rápido / sin celular'}
           </button>
           {quickChargeExpanded && (
@@ -3697,7 +3697,7 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
 
       {platformDeveloperConfig?.quick_turn_enabled !== false && (
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '8px' }}>
-          <button type="button" aria-expanded={quickChargeExpanded} onClick={() => setQuickChargeExpanded(expanded => !expanded)} style={{ backgroundColor: 'transparent', color: '#94a3b8', border: '1px solid #334155', borderRadius: '6px', padding: '5px 8px', cursor: 'pointer', fontSize: '10px' }}>
+          <button type="button" aria-expanded={quickChargeExpanded} onClick={() => setQuickChargeExpanded(expanded => !expanded)} style={{ padding: '10px 14px', fontSize: '0.88rem', fontWeight: '600', border: '1px solid rgba(212, 175, 55, 0.55)', background: '#1a1a1a', color: '#f3f4f6', borderRadius: '8px', cursor: 'pointer' }}>
             {quickChargeExpanded ? 'Cerrar turno rápido' : '＋ Turno rápido / sin celular'}
           </button>
           {quickChargeExpanded && (
@@ -4794,7 +4794,7 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
 
           {platformDeveloperConfig?.quick_turn_enabled !== false && (
             <div style={{ display: 'grid', justifyItems: 'start', gap: '8px' }}>
-              <button type="button" aria-expanded={adminQuickTurnExpanded} onClick={() => setAdminQuickTurnExpanded(expanded => !expanded)} style={{ backgroundColor: 'transparent', color: '#94a3b8', border: '1px solid #334155', borderRadius: '6px', padding: '5px 8px', cursor: 'pointer', fontSize: '10px' }}>
+              <button type="button" aria-expanded={adminQuickTurnExpanded} onClick={() => setAdminQuickTurnExpanded(expanded => !expanded)} style={{ padding: '10px 14px', fontSize: '0.88rem', fontWeight: '600', border: '1px solid rgba(212, 175, 55, 0.55)', background: '#1a1a1a', color: '#f3f4f6', borderRadius: '8px', cursor: 'pointer' }}>
                 {adminQuickTurnExpanded ? 'Cerrar turno rápido' : '＋ Turno rápido / sin celular'}
               </button>
               {adminQuickTurnExpanded && (
