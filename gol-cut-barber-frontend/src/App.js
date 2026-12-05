@@ -6408,11 +6408,10 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
           .from('booking_entities')
           .update({
             expires_at: expiresAt,
-            is_indefinite: plan.isIndefinite === true,
-            auto_expiration_exempt: account.source.auto_expiration_exempt === true
+            is_indefinite: plan.isIndefinite === true
           })
           .eq('id', account.id)
-          .select('id,expires_at,is_indefinite,auto_expiration_exempt')
+          .select('id,expires_at,is_indefinite')
           .maybeSingle();
         if (error) throw error;
         if (!data) throw new Error('No se encontró el perfil independiente para guardar la vigencia.');
@@ -6426,12 +6425,11 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
             app_settings: appSettings,
             expires_at: expiresAt,
             is_indefinite: plan.isIndefinite === true,
-            auto_expiration_exempt: account.source.auto_expiration_exempt === true,
             license_status: account.source.estadoLicencia === 'Activa' ? 'active' : 'paused',
             quick_turn_enabled: plan.quickTurnEnabled === true
           })
           .eq('id', account.tenantId)
-          .select('id,app_settings,expires_at,is_indefinite,auto_expiration_exempt,license_status,quick_turn_enabled')
+          .select('id,app_settings,expires_at,is_indefinite,license_status,quick_turn_enabled')
           .maybeSingle();
         if (error) throw error;
         if (!data) throw new Error('No se encontró la sede para guardar la renovación.');
@@ -6442,8 +6440,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
             .from('booking_entities')
             .update({
               expires_at: account.source.expiresAt ?? null,
-              is_indefinite: account.source.isIndefinite === true,
-              auto_expiration_exempt: account.source.auto_expiration_exempt === true
+              is_indefinite: account.source.isIndefinite === true
             })
             .eq('id', account.id);
           if (rollbackError) {
@@ -6473,9 +6470,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
         estadoLicencia: updatedTenant
           ? (updatedTenant.license_status === 'active' ? 'Activa' : 'Pausada')
           : account.source.estadoLicencia,
-        auto_expiration_exempt: updatedTenant
-          ? updatedTenant.auto_expiration_exempt === true
-          : account.source.auto_expiration_exempt === true,
+        auto_expiration_exempt: account.source.auto_expiration_exempt === true,
         quick_turn_enabled: updatedTenant
           ? updatedTenant.quick_turn_enabled === true
           : plan.quickTurnEnabled === true
