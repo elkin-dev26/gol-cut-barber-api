@@ -508,83 +508,6 @@ const fueraDelHorarioHabitual = (date = new Date()) => {
   const minutes = date.getHours() * 60 + date.getMinutes();
   return minutes < 8 * 60 || minutes >= 20 * 60;
 };
-const PROFILE_PHOTO_MAX_BYTES = 120 * 1024;
-const PROFILE_PHOTO_SIZES = [512, 448, 384, 320, 256];
-const PROFILE_PHOTO_QUALITIES = [0.86, 0.78, 0.7, 0.62, 0.54, 0.46];
-const convertirBlobADataUrl = blob => new Promise((resolve, reject) => {
-  const reader = new FileReader();
-  reader.onload = () => resolve(reader.result);
-  reader.onerror = () => reject(new Error('No se pudo preparar la foto de perfil.'));
-  reader.readAsDataURL(blob);
-});
-const convertirCanvasABlob = (canvas, quality) => new Promise((resolve, reject) => {
-  canvas.toBlob(blob => {
-    if (!blob) {
-      reject(new Error('No se pudo comprimir la foto de perfil.'));
-      return;
-    }
-    resolve(blob);
-  }, 'image/jpeg', quality);
-});
-const procesarFotoPerfil = file => new Promise((resolve, reject) => {
-  if (!file) {
-    reject(new Error('Selecciona una imagen.'));
-    return;
-  }
-
-  let objectUrl;
-  const image = new Image();
-  const cleanup = () => {
-    if (objectUrl) URL.revokeObjectURL(objectUrl);
-  };
-  image.onerror = () => {
-    cleanup();
-    reject(new Error('El navegador no pudo abrir esta imagen.'));
-  };
-  image.onload = async () => {
-    try {
-      const width = image.naturalWidth || image.width;
-      const height = image.naturalHeight || image.height;
-      if (!width || !height) throw new Error('La imagen no tiene dimensiones válidas.');
-
-      const cropSize = Math.min(width, height);
-      const cropX = (width - cropSize) / 2;
-      const cropY = (height - cropSize) / 2;
-      const canvas = document.createElement('canvas');
-      const context = canvas.getContext('2d');
-      if (!context) throw new Error('El navegador no permite procesar la foto.');
-
-      for (const size of PROFILE_PHOTO_SIZES) {
-        canvas.width = size;
-        canvas.height = size;
-        context.fillStyle = '#fff';
-        context.fillRect(0, 0, size, size);
-        context.drawImage(image, cropX, cropY, cropSize, cropSize, 0, 0, size, size);
-
-        for (const quality of PROFILE_PHOTO_QUALITIES) {
-          const blob = await convertirCanvasABlob(canvas, quality);
-          if (blob.type === 'image/jpeg' && blob.size <= PROFILE_PHOTO_MAX_BYTES) {
-            resolve(await convertirBlobADataUrl(blob));
-            return;
-          }
-        }
-      }
-      throw new Error('No se pudo reducir la foto al tamaño permitido.');
-    } catch (error) {
-      reject(error);
-    } finally {
-      cleanup();
-    }
-  };
-
-  try {
-    objectUrl = URL.createObjectURL(file);
-    image.src = objectUrl;
-  } catch (error) {
-    cleanup();
-    reject(new Error('No se pudo abrir la imagen seleccionada.'));
-  }
-});
 const leerLogo = (file) => new Promise((resolve, reject) => {
   if (!file || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
     reject(new Error('Selecciona una imagen PNG, JPG o WebP.'));
@@ -1251,43 +1174,6 @@ export default function App() {
     }
     setPerfilesIndependientes(current => current.map(item => (
       item.id === profile.id ? { ...item, independentSupplies: supplies } : item
-    )));
-  }, []);
-
-  const saveProfilePhoto = useCallback(async (profile, photo) => {
-    const profileId = profile?.authUserId || profile?.user_id || profile?.userId
-      || (!supabaseConfigured ? profile?.id : null);
-    const tenantId = profile?.sedeId || profile?.tenantId || profile?.tenant_id || profile?.id;
-    if (!profileId || !tenantId) throw new Error('No se pudo identificar el perfil para guardar la foto.');
-    if (supabaseConfigured) {
-      if (!isUuid(profileId)) throw new Error('El perfil no tiene un ID válido de Supabase.');
-      await requestStaffApi('/api/tenants/settings', {
-        method: 'PATCH',
-        body: JSON.stringify({
-          id: tenantId,
-          settings: { profilePhotos: { [profileId]: photo } }
-        })
-      });
-    } else {
-      saveProfileOverride(profileId, { profile_photo: photo });
-    }
-    const matchesProfile = item => (
-      item.authUserId === profileId
-      || item.user_id === profileId
-      || item.userId === profileId
-      || item.id === profile.id
-    );
-    const isTenantProfile = profile.role === 'admin'
-      || profile.kind === 'tenant'
-      || (profile.id === tenantId && profile.entityType !== 'independent' && profile.esIndependiente !== true);
-    setTenants(current => current.map(item => (
-      (isTenantProfile && item.id === tenantId) || matchesProfile(item) ? { ...item, profilePhoto: photo } : item
-    )));
-    setBarberos(current => current.map(item => (
-      matchesProfile(item) ? { ...item, profilePhoto: photo } : item
-    )));
-    setPerfilesIndependientes(current => current.map(item => (
-      matchesProfile(item) ? { ...item, profilePhoto: photo } : item
     )));
   }, []);
 
@@ -2283,7 +2169,6 @@ export default function App() {
             showPlanInfo={Boolean(perfilIndependienteActual?.showPlanInfo)}
             onSaveProfileFields={persistUserProfileFields}
             onToggleDeveloperAccount={saveDeveloperAccountVisibility}
-            onSaveProfilePhoto={saveProfilePhoto}
             onSaveLogo={saveIndependentLogo}
             onSaveSupplies={saveIndependentSupplies}
             onAppointmentReceived={recibirCitaRealtime}
@@ -2317,8 +2202,6 @@ export default function App() {
             membershipPriceCop={tenantActualParaAdmin?.priceCop || 0}
             membershipMaxBarbers={tenantActualParaAdmin?.maxBarbers || 4}
             membershipExpiresAt={tenantActualParaAdmin?.expiresAt}
-            profilePhoto={tenantActualParaAdmin?.profilePhoto || ''}
-            onSaveProfilePhoto={saveProfilePhoto}
             incentivos={incentivos}
             setIncentivos={setIncentivos}
             credencialesAdmin={credencialesAdmin}
@@ -2532,50 +2415,6 @@ function LogoUploader({ nombre, logo, onChange }) {
         {logo && <button type="button" onClick={handleRemove} style={{ width: 'fit-content', padding: '4px 8px', backgroundColor: '#334155', color: '#fda4af', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '10px' }}>Quitar logo</button>}
         <span style={{ color: '#64748b', fontSize: '9px' }}>PNG, JPG o WebP · máximo 120 KB</span>
       </div>
-    </div>
-  );
-}
-
-function ProfilePhotoUploader({ nombre, photo, onChange, editable = false, showEmptyPlaceholder = true }) {
-  const handleFileChange = async (event) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
-    try {
-      await onChange(await procesarFotoPerfil(file));
-    } catch (error) {
-      alert(error.message || 'No se pudo guardar la foto de perfil.');
-    } finally {
-      event.target.value = '';
-    }
-  };
-
-  const handleRemove = async () => {
-    try {
-      await onChange('');
-    } catch (error) {
-      alert(error.message || 'No se pudo quitar la foto de perfil.');
-    }
-  };
-
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginTop: '8px' }}>
-      {photo ? (
-        <img src={photo} alt={`Foto de perfil de ${nombre}`} style={{ width: '56px', height: '56px', objectFit: 'cover', borderRadius: '50%', border: '1px solid #475569' }} />
-      ) : showEmptyPlaceholder ? (
-        <div aria-label={`Espacio para foto de perfil de ${nombre}`} style={{ width: '56px', height: '56px', display: 'grid', placeItems: 'center', border: '1px dashed #64748b', borderRadius: '50%', color: '#94a3b8', fontSize: '9px', textAlign: 'center' }}>Foto</div>
-      ) : null}
-      {editable ? (
-        <div>
-          <label style={{ color: '#fbbf24', fontSize: '10px', cursor: 'pointer' }}>
-            {photo ? 'Cambiar foto de perfil' : 'Cargar foto de perfil'}
-            <input type="file" accept="image/*" aria-label={`Cargar foto de perfil de ${nombre}`} onChange={handleFileChange} style={{ display: 'block', marginTop: '4px', maxWidth: '190px', fontSize: '10px' }} />
-          </label>
-          {photo && <button type="button" onClick={handleRemove} style={{ marginTop: '4px', width: 'fit-content', padding: '4px 8px', backgroundColor: '#334155', color: '#fda4af', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '10px' }}>Quitar foto</button>}
-          <span style={{ display: 'block', color: '#64748b', fontSize: '9px' }}>La imagen se optimiza automáticamente (máx. 512 × 512 y 120 KB).</span>
-        </div>
-      ) : (
-        <span style={{ color: '#64748b', fontSize: '9px' }}>Solo el administrador puede modificar la foto de perfil.</span>
-      )}
     </div>
   );
 }
@@ -3537,11 +3376,6 @@ function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onE
         <div>
           <h2 style={{ fontSize: '20px', fontWeight: 'bold', color: '#fbbf24', margin: 0 }}>Panel Barbero - {barberoActual?.nombre}</h2>
           <p style={{ color: '#94a3b8', fontSize: '11px', margin: '2px 0 0 0' }}>Sede: {sedeBarbero.nombreBarberia} | Suscripción del barbero: <strong style={{ color: '#38bdf8' }}>{etiquetaSuscripcion(barberoActual)}</strong></p>
-          <ProfilePhotoUploader
-            nombre={barberoActual?.nombre || 'barbero'}
-            photo={barberoActual?.profilePhoto || ''}
-            editable={false}
-          />
         </div>
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
           <div aria-label="Ingresos propios del día y mes" style={{ backgroundColor: '#0f172a', border: '1px solid rgba(245, 158, 11, 0.3)', padding: '6px 10px', borderRadius: '6px', fontSize: '11px' }}>
@@ -3784,7 +3618,7 @@ function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onE
   );
 }
 
-function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependientes, perfilesIndependientes, tenants = [], citas, onCrearCita, onActualizarCita, onEliminarCita, onCerrarSesion, devConfig, platformDeveloperConfig, onRedeemSubscription, currentTime = Date.now(), activeRole, isDeveloperView, uiMode = 'full', showPlanInfo = false, onSaveProfileFields, onToggleDeveloperAccount, onSaveLogo, onSaveSupplies, onSaveProfilePhoto, onAppointmentReceived }) {
+function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependientes, perfilesIndependientes, tenants = [], citas, onCrearCita, onActualizarCita, onEliminarCita, onCerrarSesion, devConfig, platformDeveloperConfig, onRedeemSubscription, currentTime = Date.now(), activeRole, isDeveloperView, uiMode = 'full', showPlanInfo = false, onSaveProfileFields, onToggleDeveloperAccount, onSaveLogo, onSaveSupplies, onAppointmentReceived }) {
   const [servicioNombre, setServicioNombre] = useState('');
   const [servicioPrecio, setServicioPrecio] = useState('');
   const [servicioDuracion, setServicioDuracion] = useState('30 min');
@@ -4141,13 +3975,6 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
             {!supabaseConfigured && <> | La contraseña no se muestra en pantalla.</>}
           </p>
           <CodigoBusqueda codigo={perfilIndependiente.codigoPublico || perfilIndependiente.id} />
-          <ProfilePhotoUploader
-            nombre={perfilIndependiente.propietario || perfilIndependiente.nombreBarberia}
-            photo={perfilIndependiente.profilePhoto || ''}
-            onChange={photo => onSaveProfilePhoto(perfilIndependiente, photo)}
-            editable
-            showEmptyPlaceholder={false}
-          />
           <LogoUploader
             nombre={perfilIndependiente.nombreBarberia}
             logo={perfilIndependiente.logo || ''}
@@ -4501,7 +4328,7 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
   );
 }
 
-function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActualizarCita, onEliminarCita, currentTime, barberos, setBarberos, productos, setProductos, servicios, setServicios, devConfig, platformDeveloperConfig, onRedeemSubscription, onToggleBarberSelfManagement, onToggleDeveloperAccount, licenciaVencida, incentivos, setIncentivos, credencialesAdmin, setCredencialesAdmin, tenantPrincipal, setTenants, tenants, agendaPausadaSede, bookingBlackouts, setBookingBlackouts, chairFeeConfig, setChairFeeConfig, logo, onLogoChange, profilePhoto = '', onSaveProfilePhoto, showPlanInfo = false, uiMode = 'full', membershipPlanName = '', membershipPriceCop = 0, membershipMaxBarbers = 4, membershipExpiresAt }) {
+function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActualizarCita, onEliminarCita, currentTime, barberos, setBarberos, productos, setProductos, servicios, setServicios, devConfig, platformDeveloperConfig, onRedeemSubscription, onToggleBarberSelfManagement, onToggleDeveloperAccount, licenciaVencida, incentivos, setIncentivos, credencialesAdmin, setCredencialesAdmin, tenantPrincipal, setTenants, tenants, agendaPausadaSede, bookingBlackouts, setBookingBlackouts, chairFeeConfig, setChairFeeConfig, logo, onLogoChange, showPlanInfo = false, uiMode = 'full', membershipPlanName = '', membershipPriceCop = 0, membershipMaxBarbers = 4, membershipExpiresAt }) {
   const [tab, setTab] = useState('resumen');
   const isDeveloperView = usuario?.role === 'superadmin';
   const tenantModules = getAccountSaasModules(tenantActualParaAdmin);
@@ -5361,13 +5188,6 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
           <h2 style={{ fontSize: '20px', fontWeight: 'bold', color: '#fbbf24', margin: 0 }}>Panel Administrativo General ({tenantActivo?.nombreBarberia})</h2>
           <p style={{ color: '#94a3b8', fontSize: '11px', margin: '2px 0 0 0' }}>Suscripción: <strong style={{ color: '#38bdf8' }}>{etiquetaSuscripcion(tenantActivo, currentTime)}</strong> | Control de ingresos y stock de productos</p>
           <CodigoBusqueda codigo={tenantActivo?.codigoPublico || tenantActivo?.id} />
-          <ProfilePhotoUploader
-            nombre={tenantActivo?.dueno || tenantActivo?.nombreBarberia || 'administrador'}
-            photo={profilePhoto}
-            onChange={usuario?.role === 'admin' ? photo => onSaveProfilePhoto(tenantActivo, photo) : undefined}
-            editable={usuario?.role === 'admin'}
-            showEmptyPlaceholder={false}
-          />
           <LogoUploader nombre={tenantActivo?.nombreBarberia || 'la barbería'} logo={logo} onChange={onLogoChange} />
         </div>
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
