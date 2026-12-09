@@ -41,13 +41,12 @@ module.exports = async (req, res) => {
         headers: { Prefer: 'return=minimal', ...auditActorHeaders(caller) },
         body: JSON.stringify({ disabled_at: new Date().toISOString() })
       });
-    } else {
-      await serviceRequest(`booking_entities?id=eq.${encodeURIComponent(entityId)}`, {
-        method: 'PATCH',
-        headers: { Prefer: 'return=minimal', ...auditActorHeaders(caller) },
-        body: JSON.stringify({ active: false, access_blocked: true, updated_at: new Date().toISOString() })
-      });
     }
+    await serviceRequest(`booking_entities?id=eq.${encodeURIComponent(entityId)}`, {
+      method: 'PATCH',
+      headers: { Prefer: 'return=minimal', ...auditActorHeaders(caller) },
+      body: JSON.stringify({ active: false, access_blocked: true, updated_at: new Date().toISOString() })
+    });
     return res.status(200).json({ entityId, disabled: true });
   } catch (error) {
     console.error('Staff removal failed:', error.message);

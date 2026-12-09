@@ -53,6 +53,21 @@ beforeEach(() => {
         disabled_at: null
       }]);
     }
+    if (request.url.includes('/rest/v1/user_profiles?select=id&role=neq.developer')) {
+      return jsonResponse([{ id: targetId }, { id: staffId }]);
+    }
+    if (request.url.includes('/auth/v1/admin/users?page=1')) {
+      return jsonResponse({
+        users: [
+          { id: targetId, email: 'barber@example.com' },
+          { id: 'outside-profile', email: 'outside@example.com' },
+          { id: staffId, email: 'staff@example.com' }
+        ]
+      });
+    }
+    if (request.url.includes('/auth/v1/admin/users?page=')) {
+      return jsonResponse({ users: [] });
+    }
     if (request.url.includes(`/rest/v1/user_profiles?select=id,role,tenant_id,entity_id&id=eq.${targetId}`)) {
       return jsonResponse(targetProfileExists ? [{
           id: targetId,
@@ -163,6 +178,26 @@ const makeRequest = (method, userId = targetId, route = 'hard-delete-user') => (
         : [route]
   },
   body: {}
+});
+
+test('developer email lookup returns only Auth emails linked to app profiles', async () => {
+  const response = makeResponse();
+  await devHandler(makeRequest('GET', targetId, 'account-emails'), response);
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.body.userEmails, [
+    { userId: targetId, email: 'barber@example.com' },
+    { userId: staffId, email: 'staff@example.com' }
+  ]);
+});
+
+test('non-developers cannot use the developer email lookup', async () => {
+  callerRole = 'admin';
+  const response = makeResponse();
+  await devHandler(makeRequest('GET', targetId, 'account-emails'), response);
+
+  assert.equal(response.statusCode, 403);
+  assert.equal(requests.some(request => request.url.includes('/auth/v1/admin/users?page=')), false);
 });
 
 test('developer hard delete removes a barber appointment and entity before Auth', async () => {

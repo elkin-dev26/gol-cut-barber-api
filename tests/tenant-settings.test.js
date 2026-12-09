@@ -6,6 +6,7 @@ process.env.SUPABASE_ANON_KEY = 'test-anon-key';
 process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-service-role-key';
 
 const handler = require('../api/tenants/[...path]');
+const profileId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 let requests;
 let callerRole;
 let adminBarberRecord;
@@ -17,14 +18,14 @@ beforeEach(() => {
   global.fetch = async (url, options = {}) => {
     requests.push({ url: String(url), options });
     if (String(url).endsWith('/auth/v1/user')) {
-      return { ok: true, json: async () => ({ id: 'user-1' }) };
+      return { ok: true, json: async () => ({ id: profileId }) };
     }
     if (String(url).includes('/rest/v1/user_profiles?')) {
       return {
         ok: true,
         status: 200,
         text: async () => JSON.stringify([{
-          id: 'user-1',
+          id: profileId,
           role: callerRole,
           display_name: 'Administrador',
           tenant_id: 'shop-1',
@@ -50,6 +51,22 @@ beforeEach(() => {
         ok: true,
         status: 200,
         text: async () => JSON.stringify([{ license_status: 'active', developer_blocked: false }])
+      };
+    }
+    if (String(url).includes('/rest/v1/booking_entities?select=id,tenant_id,entity_type,active,access_blocked,billing_cycle_days')) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify([{
+          id: 'shop-1',
+          tenant_id: 'shop-1',
+          entity_type: callerRole === 'independent' ? 'independent' : 'barber',
+          active: true,
+          access_blocked: false,
+          billing_cycle_days: 30,
+          billing_cycle_started_at: new Date().toISOString(),
+          is_indefinite: true
+        }])
       };
     }
     if (String(url).includes('/rest/v1/booking_entities?select=id,tenant_id,entity_type,name,user_id,active,access_blocked,billing_cycle_days,billing_cycle_started_at')) {
@@ -110,7 +127,10 @@ beforeEach(() => {
           app_settings: {
             services: [{ id: 's1' }],
             independentServices: { 'shop-1': [{ id: 'independent-service' }], 'other-entity': [{ id: 'private-service' }] },
-            independentLogos: { 'shop-1': 'data:image/png;base64,logo', 'other-entity': 'private-logo' }
+            independentLogos: { 'shop-1': 'data:image/png;base64,logo', 'other-entity': 'private-logo' },
+            independentSupplies: { 'shop-1': [{ id: 'supply-1' }], 'other-entity': [{ id: 'private-supply' }] },
+            profilePhotos: { [profileId]: 'data:image/png;base64,photo', 'other-profile': 'private-photo' },
+            saasMembership: { saasPlanName: 'Perfil Independiente Superior', independentSuppliesEnabled: true }
           }
         }])
       };
@@ -169,7 +189,7 @@ test('dispatches tenant settings from the request URL when the catch-all paramet
   assert.deepEqual(response.body.settings.services, [{ id: 's1' }]);
 });
 
-test('independent profiles can read only their own services and logo', async () => {
+test('independent profiles can read their own services, logo, photo and membership components', async () => {
   callerRole = 'independent';
   const response = makeResponse();
   await handler(makeRequest('GET', {}, { id: 'shop-1' }), response);
@@ -177,7 +197,21 @@ test('independent profiles can read only their own services and logo', async () 
   assert.equal(response.statusCode, 200);
   assert.deepEqual(response.body.settings, {
     independentServices: { 'shop-1': [{ id: 'independent-service' }] },
-    independentLogos: { 'shop-1': 'data:image/png;base64,logo' }
+    independentLogos: { 'shop-1': 'data:image/png;base64,logo' },
+    independentSupplies: { 'shop-1': [{ id: 'supply-1' }] },
+    profilePhotos: { [profileId]: 'data:image/png;base64,photo' },
+    saasMembership: { saasPlanName: 'Perfil Independiente Superior', independentSuppliesEnabled: true }
+  });
+});
+
+test('barbers can reload only their own profile photo', async () => {
+  callerRole = 'barber';
+  const response = makeResponse();
+  await handler(makeRequest('GET', {}, { id: 'shop-1' }), response);
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.body.settings, {
+    profilePhotos: { [profileId]: 'data:image/png;base64,photo' }
   });
 });
 
@@ -205,7 +239,9 @@ test('independent profiles can save only their own logo map', async () => {
   callerRole = 'independent';
   const settings = {
     independentServices: { 'shop-1': [{ id: 's1' }] },
-    independentLogos: { 'shop-1': 'data:image/png;base64,logo' }
+    independentLogos: { 'shop-1': 'data:image/png;base64,logo' },
+    independentSupplies: { 'shop-1': [{ id: 'supply-2' }] },
+    profilePhotos: { [profileId]: 'data:image/png;base64,photo' }
   };
   const response = makeResponse();
   await handler(makeRequest('PATCH', { id: 'shop-1', settings }), response);
@@ -227,6 +263,46 @@ test('independent profiles cannot save a logo for another entity', async () => {
   assert.equal(requests.some(request => request.url.includes('rpc/update_tenant_app_settings')), false);
 });
 
+test('barbers can save their own photo but not another profile or business settings', async () => {
+  callerRole = 'barber';
+  const ownPhotoResponse = makeResponse();
+  await handler(makeRequest('PATCH', {
+    id: 'shop-1',
+    settings: { profilePhotos: { [profileId]: 'data:image/png;base64,photo' } }
+  }), ownPhotoResponse);
+  assert.equal(ownPhotoResponse.statusCode, 200);
+
+  const otherPhotoResponse = makeResponse();
+  await handler(makeRequest('PATCH', {
+    id: 'shop-1',
+    settings: { profilePhotos: { 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb': 'data:image/png;base64,photo' } }
+  }), otherPhotoResponse);
+  assert.equal(otherPhotoResponse.statusCode, 403);
+
+  const settingsResponse = makeResponse();
+  await handler(makeRequest('PATCH', {
+    id: 'shop-1',
+    settings: { services: [] }
+  }), settingsResponse);
+  assert.equal(settingsResponse.statusCode, 403);
+});
+
+test('admins can save only their own profile photo', async () => {
+  const ownPhotoResponse = makeResponse();
+  await handler(makeRequest('PATCH', {
+    id: 'shop-1',
+    settings: { profilePhotos: { [profileId]: 'data:image/png;base64,photo' } }
+  }), ownPhotoResponse);
+  assert.equal(ownPhotoResponse.statusCode, 200);
+
+  const otherPhotoResponse = makeResponse();
+  await handler(makeRequest('PATCH', {
+    id: 'shop-1',
+    settings: { profilePhotos: { 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb': 'data:image/png;base64,photo' } }
+  }), otherPhotoResponse);
+  assert.equal(otherPhotoResponse.statusCode, 403);
+});
+
 test('admin cannot read another business settings', async () => {
   const response = makeResponse();
   await handler(makeRequest('GET', {}, { id: 'shop-2' }), response);
@@ -244,7 +320,7 @@ test('admin can enable and disable their barber booking entity', async () => {
 
   assert.equal(enableResponse.statusCode, 200);
   assert.equal(enableResponse.body.adminAsBarber, true);
-  assert.equal(enableResponse.body.adminBarber.user_id, 'user-1');
+  assert.equal(enableResponse.body.adminBarber.user_id, profileId);
   assert.equal(enableResponse.body.adminBarber.entity_type, 'barber');
   assert.equal(adminBarberRecord.active, true);
 

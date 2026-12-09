@@ -1,12 +1,16 @@
 const hardDeleteUser = require('../../lib/dev/hard-delete-user');
 const getRoutePath = require('../../lib/dev/get-route-path');
 const runCleanup = require('../../lib/dev/run-cleanup');
+const accountEmails = require('./account-emails');
 
 module.exports = async (req, res) => {
   const routePath = getRoutePath(req);
 
   if (routePath.length === 1 && routePath[0] === 'run-cleanup') {
     return runCleanup(req, res);
+  }
+  if (routePath.length === 1 && routePath[0] === 'account-emails') {
+    return accountEmails(req, res);
   }
   if (
     (routePath.length === 2 && routePath[0] === 'hard-delete-user')

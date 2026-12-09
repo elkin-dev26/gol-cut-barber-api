@@ -56,7 +56,9 @@ create table if not exists public.booking_entities (
 
 alter table public.user_profiles
   add column if not exists disabled_at timestamptz,
-  add column if not exists barber_self_management boolean not null default false;
+  add column if not exists barber_self_management boolean not null default false,
+  add column if not exists password_changed_at timestamptz,
+  add column if not exists last_active_at timestamptz;
 
 create table if not exists public.appointments (
   id text primary key,
@@ -82,7 +84,11 @@ alter table public.tenants
 alter table public.booking_entities
   add column if not exists access_blocked boolean not null default false,
   add column if not exists billing_cycle_days integer not null default 30,
-  add column if not exists billing_cycle_started_at timestamptz not null default now();
+  add column if not exists billing_cycle_started_at timestamptz not null default now(),
+  add column if not exists expires_at timestamptz,
+  add column if not exists is_indefinite boolean not null default false,
+  add column if not exists password_changed_at timestamptz,
+  add column if not exists last_active_at timestamptz;
 
 do $$
 begin
@@ -243,6 +249,22 @@ as $$
         'independentLogos',
         coalesce(app_settings->'independentLogos', '{}'::jsonb)
           || settings_patch->'independentLogos'
+      )
+      else '{}'::jsonb
+    end ||
+    case
+      when settings_patch ? 'independentSupplies' then jsonb_build_object(
+        'independentSupplies',
+        coalesce(app_settings->'independentSupplies', '{}'::jsonb)
+          || settings_patch->'independentSupplies'
+      )
+      else '{}'::jsonb
+    end ||
+    case
+      when settings_patch ? 'profilePhotos' then jsonb_build_object(
+        'profilePhotos',
+        coalesce(app_settings->'profilePhotos', '{}'::jsonb)
+          || settings_patch->'profilePhotos'
       )
       else '{}'::jsonb
     end

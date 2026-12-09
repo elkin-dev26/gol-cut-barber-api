@@ -12,6 +12,34 @@ const isEmail = (value) => typeof value === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@
 const isId = (value) => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(value);
 const isUsername = (value) => !value || (typeof value === 'string' && /^[a-zA-Z0-9_.-]{1,64}$/.test(value));
 
+const findAuthUserByEmail = async (email) => {
+  const pageSize = 1000;
+  for (let page = 1; ; page += 1) {
+    const response = await fetch(
+      `${getSupabaseUrl()}/auth/v1/admin/users?page=${page}&per_page=${pageSize}`,
+      {
+        headers: {
+          apikey: getServiceRoleKey(),
+          Authorization: `Bearer ${getServiceRoleKey()}`
+        }
+      }
+    );
+    const data = await response.json();
+    if (!response.ok) throw new Error('No se pudo verificar el correo en Supabase Auth.');
+    const users = Array.isArray(data?.users) ? data.users : [];
+    const match = users.find(user => String(user.email || '').toLowerCase() === email);
+    if (match) return match;
+    if (!users.length) return null;
+  }
+};
+
+const isDuplicateAuthEmailError = (status, data) => (
+  [400, 409, 422].includes(status)
+  && /email|already|registered|duplicate|exists/i.test(
+    [data?.code, data?.msg, data?.message, data?.error].filter(Boolean).join(' ')
+  )
+);
+
 module.exports = async (req, res) => {
   if (req.method !== 'POST') {
     res.setHeader('Allow', 'POST');
@@ -95,6 +123,91 @@ module.exports = async (req, res) => {
     });
     const authData = await authResponse.json();
     if (!authResponse.ok) {
+      if (role === 'barber' && isDuplicateAuthEmailError(authResponse.status, authData)) {
+        const existingAuthUser = await findAuthUserByEmail(email.trim().toLowerCase());
+        if (existingAuthUser) {
+          const profiles = await serviceRequest(
+            `user_profiles?select=id,role,tenant_id,entity_id,disabled_at&id=eq.${encodeURIComponent(existingAuthUser.id)}&limit=1`
+          );
+          const existingProfile = profiles?.[0];
+          if (!existingProfile
+            || existingProfile.role !== 'barber'
+            || existingProfile.tenant_id !== tenantId
+            || !existingProfile.disabled_at
+          ) {
+            return res.status(409).json({
+              error: 'Este correo ya está registrado. Solo se puede reactivar automáticamente un perfil de barbero dado de baja en esta misma sede.'
+            });
+          }
+
+          const entities = await serviceRequest(
+            `booking_entities?select=id,tenant_id,entity_type,user_id,active,access_blocked&id=eq.${encodeURIComponent(existingProfile.entity_id)}&limit=1`
+          );
+          const existingEntity = entities?.[0];
+          if (!existingEntity
+            || existingEntity.user_id !== existingAuthUser.id
+            || existingEntity.tenant_id !== tenantId
+            || existingEntity.entity_type !== 'barber'
+          ) {
+            return res.status(409).json({
+              error: 'No se pudo verificar la vinculación anterior del barbero. Contacta al desarrollador antes de reactivarlo.'
+            });
+          }
+          if (existingEntity.active !== false || existingEntity.access_blocked !== true) {
+            const targetIdFilter = `${encodeURIComponent('details_before_after->>target_id')}=eq.${encodeURIComponent(existingEntity.id)}`;
+            const deletionEvents = await serviceRequest(
+              `audit_logs?select=id,created_at&tenant_id=eq.${encodeURIComponent(tenantId)}&action_type=eq.barber_deleted&${targetIdFilter}&order=created_at.desc&limit=1`
+            );
+            const latestDeletionAt = Date.parse(deletionEvents?.[0]?.created_at || '');
+            const disabledAt = Date.parse(existingProfile.disabled_at);
+            if (!Number.isFinite(latestDeletionAt) || !Number.isFinite(disabledAt) || latestDeletionAt < disabledAt) {
+              return res.status(409).json({
+                error: 'El perfil está bloqueado, pero no se encontró una baja de barbero que permita reactivarlo automáticamente. Contacta al desarrollador.'
+              });
+            }
+          }
+
+          const reactivatedEntityId = existingEntity.id;
+          await serviceRequest(`booking_entities?id=eq.${encodeURIComponent(reactivatedEntityId)}`, {
+            method: 'PATCH',
+            headers: { Prefer: 'return=minimal', ...auditActorHeaders(caller) },
+            body: JSON.stringify({
+              name: displayName.trim(),
+              active: true,
+              access_blocked: false,
+              expires_at: subscriptionExpiresAt,
+              is_indefinite: isIndefinite,
+              billing_cycle_started_at: now.toISOString(),
+              updated_at: now.toISOString()
+            })
+          });
+          const profile = {
+            ...existingProfile,
+            display_name: displayName.trim(),
+            username: username?.trim().toLowerCase() || null,
+            entity_id: reactivatedEntityId,
+            disabled_at: null
+          };
+          await serviceRequest(`user_profiles?id=eq.${encodeURIComponent(existingAuthUser.id)}`, {
+            method: 'PATCH',
+            headers: { Prefer: 'return=minimal', ...auditActorHeaders(caller) },
+            body: JSON.stringify({
+              display_name: profile.display_name,
+              username: profile.username,
+              entity_id: profile.entity_id,
+              disabled_at: null
+            })
+          });
+
+          return res.status(200).json({
+            userId: existingAuthUser.id,
+            profile,
+            entityId: reactivatedEntityId,
+            reactivated: true,
+            passwordRetained: true
+          });
+        }
+      }
       return res.status(400).json({ error: 'No se pudo crear la cuenta. Verifica que el correo no esté registrado.' });
     }
 
@@ -150,7 +263,7 @@ module.exports = async (req, res) => {
       throw error;
     }
 
-    return res.status(201).json({ userId: authData.id, profile });
+    return res.status(201).json({ userId: authData.id, profile, entityId, reactivated: false });
   } catch (error) {
     console.error('Staff account creation failed:', error.message);
     return error.status === 409

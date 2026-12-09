@@ -129,6 +129,8 @@ export default function DeveloperGlobalAccounts({
   saasPlans = []
 }) {
   const [filter, setFilter] = useState('');
+  const [filterType, setFilterType] = useState('all');
+  const [filterStatus, setFilterStatus] = useState('all');
   const [busyKey, setBusyKey] = useState('');
   const [selectedPlans, setSelectedPlans] = useState({});
   const [selectedSaasPlans, setSelectedSaasPlans] = useState({});
@@ -254,11 +256,30 @@ export default function DeveloperGlobalAccounts({
   }, [tenants, barbers, independentProfiles, appointments, currentTime, saasPlans]);
 
   const normalizedFilter = filter.trim().toLocaleLowerCase('es');
-  const visibleAccounts = accounts.filter(account => (
-    !normalizedFilter
-    || [account.name, account.role, account.location, account.id]
-      .some(value => String(value || '').toLocaleLowerCase('es').includes(normalizedFilter))
-  ));
+  const visibleAccounts = accounts.filter(account => {
+    const source = account.source || {};
+    const searchableValues = [
+      account.name,
+      account.role,
+      account.location,
+      account.id,
+      source.username,
+      source.email,
+      source.emailAddress,
+      source.correo,
+      source.dueno,
+      source.owner,
+      source.responsable,
+      source.propietario
+    ];
+    const matchesText = !normalizedFilter || searchableValues.some(value => (
+      String(value || '').toLocaleLowerCase('es').includes(normalizedFilter)
+    ));
+    const matchesType = filterType === 'all' || account.kind === filterType;
+    const matchesStatus = filterStatus === 'all'
+      || (filterStatus === 'active' ? account.active : !account.active);
+    return matchesText && matchesType && matchesStatus;
+  });
   const inactiveAccounts = accounts.filter(account => isInactive(account.source, currentTime));
   const analysisAccounts = accounts.filter(account => ['tenant', 'independent'].includes(account.kind));
   const activePayingAccounts = analysisAccounts.filter(account => account.active && account.monthlySubscription > 0);
@@ -590,12 +611,13 @@ export default function DeveloperGlobalAccounts({
 
   return (
     <>
-    <section style={{ backgroundColor: '#0f172a', border: '1px solid #475569', padding: '16px', borderRadius: '12px' }}>
-      <h3 style={{ margin: '0 0 8px', color: '#e2e8f0', fontSize: '14px' }}>
+    <details style={{ backgroundColor: '#0f172a', border: '1px solid #475569', borderRadius: '12px' }}>
+      <summary style={{ padding: '16px', color: '#e2e8f0', fontSize: '14px', fontWeight: 'bold', cursor: 'pointer' }}>
         Control Global de Cuentas y Barberos
-      </h3>
+      </summary>
+      <section style={{ padding: '0 16px 16px' }}>
       <p style={{ margin: '0 0 12px', color: '#94a3b8', fontSize: '11px' }}>
-        Busca por sede, barbero o perfil independiente. Los ingresos corresponden a citas completadas del mes actual.
+        Busca barberías administradas, ADM, barberos y perfiles independientes. Los ingresos corresponden a citas completadas del mes actual.
       </p>
       {inactiveAccounts.length > 0 && (
         <div role="status" style={{ marginBottom: '12px', padding: '9px', border: '1px solid #f59e0b', borderRadius: '6px', backgroundColor: '#451a03', color: '#fde68a', fontSize: '11px' }}>
@@ -622,14 +644,37 @@ export default function DeveloperGlobalAccounts({
           </button>
       </div>
       {shieldError && <p role="alert" style={{ color: '#fca5a5', fontSize: '11px', margin: '-4px 0 12px' }}>{shieldError}</p>}
-      <input
-        type="search"
-        value={filter}
-        onChange={event => setFilter(event.target.value)}
-        placeholder="Filtrar por sede o barbero independiente"
-        aria-label="Filtrar cuentas por sede o barbero independiente"
-        style={{ width: '100%', maxWidth: '420px', boxSizing: 'border-box', marginBottom: '12px', backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', padding: '8px', borderRadius: '6px', fontSize: '12px' }}
-      />
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
+        <input
+          type="search"
+          value={filter}
+          onChange={event => setFilter(event.target.value)}
+          placeholder="Nombre, responsable, correo o usuario"
+          aria-label="Filtrar cuentas por nombre, responsable o correo"
+          style={{ flex: '1 1 260px', maxWidth: '420px', boxSizing: 'border-box', backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', padding: '8px', borderRadius: '6px', fontSize: '12px' }}
+        />
+        <select
+          value={filterType}
+          onChange={event => setFilterType(event.target.value)}
+          aria-label="Tipo de cuenta"
+          style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', padding: '8px', borderRadius: '6px', fontSize: '12px' }}
+        >
+          <option value="all">Todos los tipos</option>
+          <option value="tenant">Barberías administradas / ADM</option>
+          <option value="independent">Barberos independientes</option>
+          <option value="barber">Barberos normales</option>
+        </select>
+        <select
+          value={filterStatus}
+          onChange={event => setFilterStatus(event.target.value)}
+          aria-label="Estado de cuenta"
+          style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', padding: '8px', borderRadius: '6px', fontSize: '12px' }}
+        >
+          <option value="all">Todos los estados</option>
+          <option value="active">Activas</option>
+          <option value="inactive">Inactivas</option>
+        </select>
+      </div>
       <div style={{ overflowX: 'auto' }}>
         <table style={{ width: '100%', minWidth: '980px', borderCollapse: 'collapse', fontSize: '11px', textAlign: 'left' }}>
           <thead>
@@ -835,7 +880,8 @@ export default function DeveloperGlobalAccounts({
           </tbody>
         </table>
       </div>
-    </section>
+      </section>
+    </details>
     <section aria-label="Inteligencia Agregada de Insumos (Consumo de Red)" style={{ backgroundColor: '#0f172a', border: '1px solid #475569', borderRadius: '10px', marginTop: '12px', padding: '12px' }}>
       <button
         type="button"

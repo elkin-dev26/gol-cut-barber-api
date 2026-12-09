@@ -24,6 +24,7 @@ test('shows payment details, copies them and displays the PIN duration returned 
         grace_days: 3
       }}
       onRedeem={onRedeem}
+      visible
       subscriptionExpiresAt="2026-12-03T12:00:00.000Z"
       currentTime="2026-12-01T12:00:00.000Z"
     />
@@ -52,6 +53,7 @@ test('blocks redemption and shows an institutional notice in developer safe mode
       targetKind="booking_entity"
       developerConfig={{ dev_safe_mode_triggered: true, grace_days: 7 }}
       onRedeem={onRedeem}
+      visible
       subscriptionExpiresAt="2026-11-26T12:00:00.000Z"
       currentTime="2026-12-01T12:00:00.000Z"
     />
@@ -71,6 +73,7 @@ test('asks for confirmation before opening early-renewal details', () => {
       targetKind="tenant"
       developerConfig={{ payment_account_number: '3005556677' }}
       onRedeem={jest.fn()}
+      visible
       subscriptionExpiresAt="2027-01-30T12:00:00.000Z"
       currentTime="2026-12-01T12:00:00.000Z"
     />
@@ -96,5 +99,19 @@ test('does not render when the current role is not permitted to renew', () => {
     />
   );
 
+  expect(screen.queryByRole('region', { name: 'Renovar o activar suscripción' })).not.toBeInTheDocument();
+});
+
+test('does not render payment details when role visibility is not explicitly granted', () => {
+  render(
+    <SubscriptionRenewalPanel
+      targetId="barber-2"
+      targetKind="booking_entity"
+      developerConfig={{ payment_account_number: '3001112233' }}
+      onRedeem={jest.fn()}
+    />
+  );
+
+  expect(screen.queryByText('3001112233')).not.toBeInTheDocument();
   expect(screen.queryByRole('region', { name: 'Renovar o activar suscripción' })).not.toBeInTheDocument();
 });

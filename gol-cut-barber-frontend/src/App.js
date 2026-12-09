@@ -82,6 +82,27 @@ export const normalizeUserProfileFields = fields => Object.entries(fields || {})
   return normalized;
 }, {});
 
+export const getSaasPlanComponents = (plan, role) => {
+  const normalizedName = String(plan?.name || '')
+    .toLowerCase()
+    .replace(/[áä]/g, 'a')
+    .replace(/[éë]/g, 'e')
+    .replace(/[íï]/g, 'i')
+    .replace(/[óö]/g, 'o')
+    .replace(/[úü]/g, 'u');
+  const tier = /\bsuperior\b|\bpremium\b/.test(normalizedName)
+    ? 'superior'
+    : /\bbasico\b|\bbasic\b/.test(normalizedName)
+      ? 'basic'
+      : null;
+
+  return {
+    tier,
+    uiMode: tier === 'basic' ? 'basic' : tier === 'superior' ? 'full' : null,
+    suppliesEnabled: role === 'independent' && tier === 'superior'
+  };
+};
+
 const resolveSupabaseProfileId = async (profile) => {
   const idCandidates = [
     profile?.authUserId,
@@ -423,19 +444,96 @@ const fueraDelHorarioHabitual = (date = new Date()) => {
   const minutes = date.getHours() * 60 + date.getMinutes();
   return minutes < 8 * 60 || minutes >= 20 * 60;
 };
+const PROFILE_PHOTO_MAX_BYTES = 120 * 1024;
+const PROFILE_PHOTO_SIZES = [512, 448, 384, 320, 256];
+const PROFILE_PHOTO_QUALITIES = [0.86, 0.78, 0.7, 0.62, 0.54, 0.46];
+const convertirBlobADataUrl = blob => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(reader.result);
+  reader.onerror = () => reject(new Error('No se pudo preparar la foto de perfil.'));
+  reader.readAsDataURL(blob);
+});
+const convertirCanvasABlob = (canvas, quality) => new Promise((resolve, reject) => {
+  canvas.toBlob(blob => {
+    if (!blob) {
+      reject(new Error('No se pudo comprimir la foto de perfil.'));
+      return;
+    }
+    resolve(blob);
+  }, 'image/jpeg', quality);
+});
+const procesarFotoPerfil = file => new Promise((resolve, reject) => {
+  if (!file) {
+    reject(new Error('Selecciona una imagen.'));
+    return;
+  }
+
+  let objectUrl;
+  const image = new Image();
+  const cleanup = () => {
+    if (objectUrl) URL.revokeObjectURL(objectUrl);
+  };
+  image.onerror = () => {
+    cleanup();
+    reject(new Error('El navegador no pudo abrir esta imagen.'));
+  };
+  image.onload = async () => {
+    try {
+      const width = image.naturalWidth || image.width;
+      const height = image.naturalHeight || image.height;
+      if (!width || !height) throw new Error('La imagen no tiene dimensiones válidas.');
+
+      const cropSize = Math.min(width, height);
+      const cropX = (width - cropSize) / 2;
+      const cropY = (height - cropSize) / 2;
+      const canvas = document.createElement('canvas');
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('El navegador no permite procesar la foto.');
+
+      for (const size of PROFILE_PHOTO_SIZES) {
+        canvas.width = size;
+        canvas.height = size;
+        context.fillStyle = '#fff';
+        context.fillRect(0, 0, size, size);
+        context.drawImage(image, cropX, cropY, cropSize, cropSize, 0, 0, size, size);
+
+        for (const quality of PROFILE_PHOTO_QUALITIES) {
+          const blob = await convertirCanvasABlob(canvas, quality);
+          if (blob.type === 'image/jpeg' && blob.size <= PROFILE_PHOTO_MAX_BYTES) {
+            resolve(await convertirBlobADataUrl(blob));
+            return;
+          }
+        }
+      }
+      throw new Error('No se pudo reducir la foto al tamaño permitido.');
+    } catch (error) {
+      reject(error);
+    } finally {
+      cleanup();
+    }
+  };
+
+  try {
+    objectUrl = URL.createObjectURL(file);
+    image.src = objectUrl;
+  } catch (error) {
+    cleanup();
+    reject(new Error('No se pudo abrir la imagen seleccionada.'));
+  }
+});
 const leerLogo = (file) => new Promise((resolve, reject) => {
   if (!file || !['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
     reject(new Error('Selecciona una imagen PNG, JPG o WebP.'));
     return;
   }
   if (file.size > 120 * 1024) {
-    reject(new Error('El logo debe pesar máximo 120 KB.'));
+    reject(new Error('La imagen debe pesar máximo 120 KB.'));
     return;
   }
 
   const reader = new FileReader();
   reader.onload = () => resolve(reader.result);
-  reader.onerror = () => reject(new Error('No se pudo leer el archivo del logo.'));
+  reader.onerror = () => reject(new Error('No se pudo leer la imagen.'));
   reader.readAsDataURL(file);
 });
 
@@ -778,16 +876,36 @@ export default function App() {
   const [tenantSettingsError, setTenantSettingsError] = useState('');
   const settingsSaveQueue = useRef(Promise.resolve());
 
-  useEffect(() => {
-    const independentId = activeRole === 'barbero_independiente'
-      ? usuarioAutenticado?.perfilIndepObj?.id || perfilVistaDesarrolladorId
-      : null;
-    const tenantId = activeRole === 'admin'
-      ? tenantActualParaAdmin?.id
-      : independentId
-        ? usuarioAutenticado?.perfilIndepObj?.sedeId || independentId
+  const independentId = activeRole === 'barbero_independiente'
+    ? usuarioAutenticado?.perfilIndepObj?.id || perfilVistaDesarrolladorId
+    : null;
+  const barberId = activeRole === 'barbero'
+    ? usuarioAutenticado?.barberoObj?.id || barberoVistaDesarrolladorId
+    : null;
+  const independentProfile = independentId
+    ? perfilesIndependientes.find(profile => profile.id === independentId)
+      || usuarioAutenticado?.perfilIndepObj
+    : null;
+  const barberProfile = barberId
+    ? barberos.find(profile => profile.id === barberId)
+      || usuarioAutenticado?.barberoObj
+    : null;
+  const settingsTenantId = activeRole === 'admin'
+    ? tenantActualParaAdmin?.id
+    : independentProfile
+      ? independentProfile.sedeId || independentId
+      : barberProfile
+        ? barberProfile.sedeId || usuarioAutenticado?.tenantObj?.id
         : null;
-    if (!supabaseConfigured || !tenantId) {
+  const settingsProfileId = activeRole === 'admin'
+    ? tenantActualParaAdmin?.authUserId
+    : independentProfile?.authUserId
+      || barberProfile?.authUserId
+      || (independentProfile ? usuarioAutenticado?.perfilIndepObj?.authUserId : null)
+      || (barberProfile ? usuarioAutenticado?.barberoObj?.authUserId : null);
+
+  useEffect(() => {
+    if (!supabaseConfigured || !settingsTenantId) {
       setLoadedSettingsTenantId(null);
       setLoadedIndependentSettingsId(null);
       return undefined;
@@ -796,7 +914,7 @@ export default function App() {
     let active = true;
     setLoadedSettingsTenantId(null);
     setLoadedIndependentSettingsId(null);
-    requestStaffApi(`/api/tenants/settings?id=${encodeURIComponent(tenantId)}`)
+    requestStaffApi(`/api/tenants/settings?id=${encodeURIComponent(settingsTenantId)}`)
       .then(result => {
         if (!active) return;
         const settings = result.settings || {};
@@ -805,10 +923,25 @@ export default function App() {
           setPerfilesIndependientes(current => current.map(profile => profile.id === independentId ? {
             ...profile,
             serviciosPropios: Array.isArray(ownServices) ? ownServices : [],
-            logo: settings.independentLogos?.[independentId] || ''
+            logo: settings.independentLogos?.[independentId] || '',
+            independentSupplies: Array.isArray(settings.independentSupplies?.[independentId])
+              ? settings.independentSupplies[independentId]
+              : [],
+            independentSuppliesEnabled: typeof settings.saasMembership?.independentSuppliesEnabled === 'boolean'
+              ? settings.saasMembership.independentSuppliesEnabled
+              : profile.independentSuppliesEnabled,
+            profilePhoto: settings.profilePhotos?.[settingsProfileId] || ''
           } : profile));
           setLoadedIndependentSettingsId(independentId);
           setTenantSettingsError('');
+          return;
+        }
+        if (barberId) {
+          setBarberos(current => current.map(profile => profile.id === barberId
+            ? { ...profile, profilePhoto: settings.profilePhotos?.[settingsProfileId] || '' }
+            : profile));
+          setTenantSettingsError('');
+          setLoadedSettingsTenantId(settingsTenantId);
           return;
         }
         setProductos(Array.isArray(settings.products) ? settings.products : DEFAULT_PRODUCTS);
@@ -821,8 +954,11 @@ export default function App() {
         }
         setSlotDuration([30, 60].includes(Number(settings.slotDuration)) ? Number(settings.slotDuration) : 30);
         setTenantLogo(settings.logo || '');
+        setTenants(current => current.map(tenant => tenant.id === settingsTenantId
+          ? { ...tenant, profilePhoto: settings.profilePhotos?.[settingsProfileId] || '' }
+          : tenant));
         setTenantSettingsError('');
-        setLoadedSettingsTenantId(tenantId);
+        setLoadedSettingsTenantId(settingsTenantId);
       })
       .catch(error => {
         if (!active) return;
@@ -831,7 +967,25 @@ export default function App() {
     return () => {
       active = false;
     };
-  }, [activeRole, tenantActualParaAdmin?.id, usuarioAutenticado?.perfilIndepObj?.id, usuarioAutenticado?.perfilIndepObj?.sedeId, perfilVistaDesarrolladorId]);
+  }, [
+    activeRole,
+    tenantActualParaAdmin?.id,
+    tenantActualParaAdmin?.authUserId,
+    usuarioAutenticado?.perfilIndepObj?.id,
+    usuarioAutenticado?.perfilIndepObj?.sedeId,
+    independentProfile?.authUserId,
+    independentProfile?.sedeId,
+    usuarioAutenticado?.barberoObj?.id,
+    usuarioAutenticado?.barberoObj?.sedeId,
+    barberProfile?.authUserId,
+    barberProfile?.sedeId,
+    perfilVistaDesarrolladorId,
+    barberoVistaDesarrolladorId,
+    independentId,
+    barberId,
+    settingsTenantId,
+    settingsProfileId
+  ]);
 
   useEffect(() => {
     const tenantId = tenantActualParaAdmin?.id;
@@ -842,8 +996,7 @@ export default function App() {
       services: servicios,
       incentives: incentivos,
       chairFeeConfig,
-      slotDuration,
-      logo: tenantLogo
+      slotDuration
     };
     const timer = window.setTimeout(() => {
       settingsSaveQueue.current = settingsSaveQueue.current
@@ -856,7 +1009,7 @@ export default function App() {
         .catch(error => setTenantSettingsError(error.message || 'No se pudieron guardar los cambios de la sede.'));
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [activeRole, tenantActualParaAdmin?.id, loadedSettingsTenantId, productos, servicios, incentivos, chairFeeConfig, slotDuration, tenantLogo]);
+  }, [activeRole, tenantActualParaAdmin?.id, loadedSettingsTenantId, productos, servicios, incentivos, chairFeeConfig, slotDuration]);
 
   const perfilIndependienteActual = perfilesIndependientes.find(pi => pi.id === usuarioAutenticado?.perfilIndepObj?.id)
     || perfilesIndependientes.find(pi => pi.id === perfilVistaDesarrolladorId)
@@ -953,10 +1106,6 @@ export default function App() {
       ? perfilesIndependientes.find(profile => profile.id === independentSettingsId)?.serviciosPropios || []
       : []
   ), [independentSettingsId, perfilesIndependientes]);
-  const independentLogo = independentSettingsId
-    ? perfilesIndependientes.find(profile => profile.id === independentSettingsId)?.logo || ''
-    : '';
-
   useEffect(() => {
     if (!supabaseConfigured
       || !independentSettingsId
@@ -964,10 +1113,7 @@ export default function App() {
       || loadedIndependentSettingsId !== independentSettingsId
     ) return undefined;
 
-    const settings = {
-      independentServices: { [independentSettingsId]: independentServices },
-      independentLogos: { [independentSettingsId]: independentLogo }
-    };
+    const settings = { independentServices: { [independentSettingsId]: independentServices } };
     const timer = window.setTimeout(() => {
       settingsSaveQueue.current = settingsSaveQueue.current
         .catch(() => {})
@@ -979,7 +1125,84 @@ export default function App() {
         .catch(error => setTenantSettingsError(error.message || 'No se pudieron guardar los ajustes del perfil independiente.'));
     }, 250);
     return () => window.clearTimeout(timer);
-  }, [independentSettingsId, independentSettingsTenantId, independentServices, independentLogo, loadedIndependentSettingsId]);
+  }, [independentSettingsId, independentSettingsTenantId, independentServices, loadedIndependentSettingsId]);
+
+  const saveIndependentLogo = useCallback(async (profile, logo) => {
+    const tenantId = profile?.sedeId || profile?.id;
+    if (!tenantId || !profile?.id) throw new Error('No se pudo identificar el perfil independiente.');
+    if (supabaseConfigured) {
+      await requestStaffApi('/api/tenants/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          id: tenantId,
+          settings: { independentLogos: { [profile.id]: logo } }
+        })
+      });
+    } else {
+      saveProfileOverride(profile.authUserId || profile.id, { independent_logo: logo });
+    }
+    setPerfilesIndependientes(current => current.map(item => (
+      item.id === profile.id ? { ...item, logo } : item
+    )));
+  }, []);
+
+  const saveIndependentSupplies = useCallback(async (profile, supplies) => {
+    const tenantId = profile?.sedeId || profile?.id;
+    if (!tenantId || !profile?.id || !Array.isArray(supplies)) {
+      throw new Error('No se pudo identificar el perfil o la lista de insumos.');
+    }
+    if (supabaseConfigured) {
+      await requestStaffApi('/api/tenants/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          id: tenantId,
+          settings: { independentSupplies: { [profile.id]: supplies } }
+        })
+      });
+    } else {
+      saveProfileOverride(profile.authUserId || profile.id, { independent_supplies: supplies });
+    }
+    setPerfilesIndependientes(current => current.map(item => (
+      item.id === profile.id ? { ...item, independentSupplies: supplies } : item
+    )));
+  }, []);
+
+  const saveProfilePhoto = useCallback(async (profile, photo) => {
+    const profileId = profile?.authUserId || profile?.user_id || profile?.userId
+      || (!supabaseConfigured ? profile?.id : null);
+    const tenantId = profile?.sedeId || profile?.tenantId || profile?.tenant_id || profile?.id;
+    if (!profileId || !tenantId) throw new Error('No se pudo identificar el perfil para guardar la foto.');
+    if (supabaseConfigured) {
+      if (!isUuid(profileId)) throw new Error('El perfil no tiene un ID válido de Supabase.');
+      await requestStaffApi('/api/tenants/settings', {
+        method: 'PATCH',
+        body: JSON.stringify({
+          id: tenantId,
+          settings: { profilePhotos: { [profileId]: photo } }
+        })
+      });
+    } else {
+      saveProfileOverride(profileId, { profile_photo: photo });
+    }
+    const matchesProfile = item => (
+      item.authUserId === profileId
+      || item.user_id === profileId
+      || item.userId === profileId
+      || item.id === profile.id
+    );
+    const isTenantProfile = profile.role === 'admin'
+      || profile.kind === 'tenant'
+      || (profile.id === tenantId && profile.entityType !== 'independent' && profile.esIndependiente !== true);
+    setTenants(current => current.map(item => (
+      (isTenantProfile && item.id === tenantId) || matchesProfile(item) ? { ...item, profilePhoto: photo } : item
+    )));
+    setBarberos(current => current.map(item => (
+      matchesProfile(item) ? { ...item, profilePhoto: photo } : item
+    )));
+    setPerfilesIndependientes(current => current.map(item => (
+      matchesProfile(item) ? { ...item, profilePhoto: photo } : item
+    )));
+  }, []);
 
   const exitoLogin = useCallback((userObj) => {
     sessionStorage.removeItem(DEVELOPER_INSPECTION_SESSION_KEY);
@@ -1400,6 +1623,7 @@ export default function App() {
           ?? tenant.barber_supplies
           ?? tenant.barberSupplies
           ?? [],
+        dueno: adminProfile?.display_name || '',
         authUserId: adminProfile?.id,
         accessDisabled: Boolean(adminProfile?.disabled_at),
         barberSelfManagementEnabled: typeof tenant.app_settings?.barberSelfManagementEnabled === 'boolean'
@@ -1407,6 +1631,9 @@ export default function App() {
           : typeof tenant.barberSelfManagementEnabled === 'boolean'
             ? tenant.barberSelfManagementEnabled
             : localSelfManagementPermissions[tenant.id] === true,
+        profilePhoto: tenant.app_settings?.profilePhotos?.[adminProfile?.id]
+          || adminLocalProfile.profile_photo
+          || '',
         showPlanInfo: tenantMembership.showPlanInfo ?? tenantEntitySettings?.show_plan_info ?? false,
         uiMode: tenantMembership.uiMode || tenantEntitySettings?.ui_mode || 'full',
         maxBarbers: Number(tenantMembership.maxBarbers ?? tenantEntitySettings?.max_barbers) || 4,
@@ -1447,6 +1674,9 @@ export default function App() {
           ?? localProfile.barberSupplies
           ?? [],
         personalGoals: staff?.personal_goals ?? localProfile.personal_goals ?? [],
+        profilePhoto: entityTenant?.app_settings?.profilePhotos?.[staff?.id]
+          || localProfile.profile_photo
+          || '',
         barberSelfManagement: localProfile.barber_self_management
           && typeof localProfile.barber_self_management === 'object'
           ? localProfile.barber_self_management
@@ -1460,6 +1690,10 @@ export default function App() {
         priceCop: Number(tenantMembership.priceCop ?? entity.price_cop) || 0,
         saasPlanId: tenantMembership.saasPlanId || entity.saas_plan_id || '',
         membershipPlanName: tenantMembership.saasPlanName || entity.saas_plan_name || '',
+        independentSuppliesEnabled: typeof tenantMembership.independentSuppliesEnabled === 'boolean'
+          ? tenantMembership.independentSuppliesEnabled
+          : getSaasPlanComponents({ name: tenantMembership.saasPlanName || entity.saas_plan_name }, 'independent').suppliesEnabled,
+        independentSupplies: [],
         estadoLicencia: entityTenant?.license_status === 'active' ? 'Activa' : 'Pausada',
         bloqueadoDesarrollador: Boolean(entityTenant?.developer_blocked),
         authUserId: entity.user_id || staff?.id,
@@ -1929,6 +2163,7 @@ export default function App() {
             independentWarningUntil={independentWarningUntil}
             currentTime={currentTime}
             onSaveProfileFields={persistUserProfileFields}
+            onSaveProfilePhoto={saveProfilePhoto}
             incentivos={incentivos}
             activeRole={activeRole}
             isDeveloperView={isDeveloperView}
@@ -1958,6 +2193,9 @@ export default function App() {
             uiMode={perfilIndependienteActual?.uiMode || 'full'}
             showPlanInfo={Boolean(perfilIndependienteActual?.showPlanInfo)}
             onSaveProfileFields={persistUserProfileFields}
+            onSaveLogo={saveIndependentLogo}
+            onSaveSupplies={saveIndependentSupplies}
+            onSaveProfilePhoto={saveProfilePhoto}
             onAppointmentReceived={recibirCitaRealtime}
           />
         )}
@@ -2011,9 +2249,19 @@ export default function App() {
             chairFeeConfig={chairFeeConfig}
             setChairFeeConfig={setChairFeeConfig}
             logo={tenantLogo}
-            onLogoChange={(logo) => {
+            profilePhoto={tenantActualParaAdmin?.profilePhoto || ''}
+            onSaveProfilePhoto={saveProfilePhoto}
+            onLogoChange={async (logo) => {
+              if (supabaseConfigured) {
+                await requestStaffApi('/api/tenants/settings', {
+                  method: 'PATCH',
+                  body: JSON.stringify({ id: tenantActualParaAdmin?.id, settings: { logo } })
+                });
+              }
               setTenantLogo(logo);
-              setTenants(current => current.map(tenant => tenant.id === tenantActualParaAdmin?.id ? { ...tenant, logo } : tenant));
+              setTenants(current => current.map(tenant => tenant.id === tenantActualParaAdmin?.id
+                ? { ...tenant, logo }
+                : tenant));
             }}
           />
         )}
@@ -2192,6 +2440,46 @@ function LogoUploader({ nombre, logo, onChange }) {
         </label>
         {logo && <button type="button" onClick={handleRemove} style={{ width: 'fit-content', padding: '4px 8px', backgroundColor: '#334155', color: '#fda4af', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '10px' }}>Quitar logo</button>}
         <span style={{ color: '#64748b', fontSize: '9px' }}>PNG, JPG o WebP · máximo 120 KB</span>
+      </div>
+    </div>
+  );
+}
+
+function ProfilePhotoUploader({ nombre, photo, onChange }) {
+  const handleFileChange = async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    try {
+      await onChange(await procesarFotoPerfil(file));
+    } catch (error) {
+      alert(error.message || 'No se pudo guardar la foto de perfil.');
+    } finally {
+      event.target.value = '';
+    }
+  };
+
+  const handleRemove = async () => {
+    try {
+      await onChange('');
+    } catch (error) {
+      alert(error.message || 'No se pudo quitar la foto de perfil.');
+    }
+  };
+
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', marginTop: '8px' }}>
+      {photo ? (
+        <img src={photo} alt={`Foto de perfil de ${nombre}`} style={{ width: '56px', height: '56px', objectFit: 'cover', borderRadius: '50%', border: '1px solid #475569' }} />
+      ) : (
+        <div aria-label={`Espacio para foto de perfil de ${nombre}`} style={{ width: '56px', height: '56px', display: 'grid', placeItems: 'center', border: '1px dashed #64748b', borderRadius: '50%', color: '#94a3b8', fontSize: '9px', textAlign: 'center' }}>Foto</div>
+      )}
+      <div>
+        <label style={{ color: '#fbbf24', fontSize: '10px', cursor: 'pointer' }}>
+          {photo ? 'Cambiar foto de perfil' : 'Cargar foto de perfil'}
+          <input type="file" accept="image/*" aria-label={`Cargar foto de perfil de ${nombre}`} onChange={handleFileChange} style={{ display: 'block', marginTop: '4px', maxWidth: '190px', fontSize: '10px' }} />
+        </label>
+        {photo && <button type="button" onClick={handleRemove} style={{ marginTop: '4px', width: 'fit-content', padding: '4px 8px', backgroundColor: '#334155', color: '#fda4af', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '10px' }}>Quitar foto</button>}
+        <span style={{ display: 'block', color: '#64748b', fontSize: '9px' }}>La imagen se optimiza automáticamente (máx. 512 × 512 y 120 KB).</span>
       </div>
     </div>
   );
@@ -2851,7 +3139,7 @@ function VistaCliente({ barberos, tenants, perfilesIndependientes, servicios, ci
   );
 }
 
-function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onEliminarCita, servicios, onCerrarSesion, devConfig, platformDeveloperConfig, onRedeemSubscription, renewalTarget, licenciaVencida, outOfHoursPaused = false, independentWarningUntil, currentTime = Date.now(), onSaveProfileFields, incentivos, activeRole, tenantPrincipal, tenants, isDeveloperView, uiMode = 'full', onAppointmentReceived }) {
+function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onEliminarCita, servicios, onCerrarSesion, devConfig, platformDeveloperConfig, onRedeemSubscription, renewalTarget, licenciaVencida, outOfHoursPaused = false, independentWarningUntil, currentTime = Date.now(), onSaveProfileFields, onSaveProfilePhoto, incentivos, activeRole, tenantPrincipal, tenants, isDeveloperView, uiMode = 'full', onAppointmentReceived }) {
   const [servicioRapido, setServicioRapido] = useState(servicios[0]?.nombre || '');
   const [precioRapido, setPrecioRapido] = useState(servicios[0]?.precio || 25000);
   const [metodoPagoSeleccionado, setMetodoPagoSeleccionado] = useState('efectivo');
@@ -3150,6 +3438,11 @@ function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onE
         <div>
           <h2 style={{ fontSize: '20px', fontWeight: 'bold', color: '#fbbf24', margin: 0 }}>Panel Barbero - {barberoActual?.nombre}</h2>
           <p style={{ color: '#94a3b8', fontSize: '11px', margin: '2px 0 0 0' }}>Sede: {sedeBarbero.nombreBarberia} | Suscripción del barbero: <strong style={{ color: '#38bdf8' }}>{etiquetaSuscripcion(barberoActual)}</strong></p>
+          <ProfilePhotoUploader
+            nombre={barberoActual?.nombre || 'barbero'}
+            photo={barberoActual?.profilePhoto || ''}
+            onChange={photo => onSaveProfilePhoto(barberoActual, photo)}
+          />
         </div>
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
           <div aria-label="Ingresos propios del día y mes" style={{ backgroundColor: '#0f172a', border: '1px solid rgba(245, 158, 11, 0.3)', padding: '6px 10px', borderRadius: '6px', fontSize: '11px' }}>
@@ -3392,7 +3685,7 @@ function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onE
   );
 }
 
-function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependientes, perfilesIndependientes, tenants = [], citas, onCrearCita, onActualizarCita, onEliminarCita, onCerrarSesion, devConfig, platformDeveloperConfig, onRedeemSubscription, currentTime = Date.now(), activeRole, isDeveloperView, uiMode = 'full', showPlanInfo = false, onSaveProfileFields, onAppointmentReceived }) {
+function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependientes, perfilesIndependientes, tenants = [], citas, onCrearCita, onActualizarCita, onEliminarCita, onCerrarSesion, devConfig, platformDeveloperConfig, onRedeemSubscription, currentTime = Date.now(), activeRole, isDeveloperView, uiMode = 'full', showPlanInfo = false, onSaveProfileFields, onSaveLogo, onSaveSupplies, onSaveProfilePhoto, onAppointmentReceived }) {
   const [servicioNombre, setServicioNombre] = useState('');
   const [servicioPrecio, setServicioPrecio] = useState('');
   const [servicioDuracion, setServicioDuracion] = useState('30 min');
@@ -3412,6 +3705,11 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
   const [newGoalName, setNewGoalName] = useState('');
   const [newGoalTarget, setNewGoalTarget] = useState('');
   const [newGoalSaved, setNewGoalSaved] = useState('');
+  const [independentSupplies, setIndependentSupplies] = useState(
+    Array.isArray(perfilIndependiente.independentSupplies) ? perfilIndependiente.independentSupplies : []
+  );
+  const [newIndependentSupplyName, setNewIndependentSupplyName] = useState('');
+  const [newIndependentSupplyPrice, setNewIndependentSupplyPrice] = useState('');
   const [clientNotes, setClientNotes] = useState([]);
   const [newClientName, setNewClientName] = useState('');
   const [newClientPhone, setNewClientPhone] = useState('');
@@ -3421,6 +3719,17 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
   const [quickChargeExpanded, setQuickChargeExpanded] = useState(false);
 
   const independentProfileStorageId = perfilIndependiente.authUserId || perfilIndependiente.id;
+  const independentSelfManagement = perfilIndependiente.barberSelfManagement
+    || readSelfManagementTimer(independentProfileStorageId);
+  const independentSelfManagementRemaining = independentSelfManagement.paused
+    ? Number(independentSelfManagement.remainingMs) || 0
+    : independentSelfManagement.expiresAt
+      ? new Date(independentSelfManagement.expiresAt).getTime() - (Number(currentTime) || Date.now())
+      : SELF_MANAGEMENT_TRIAL_MS;
+  const independentSelfManagementVisible = independentSelfManagement.enabled === true
+    && !independentSelfManagement.hidden
+    && !independentSelfManagement.blocked
+    && (independentSelfManagement.paused || independentSelfManagementRemaining > 0);
   const tenantActivo = tenants.find(tenant => tenant.id === (perfilIndependiente.sedeId || perfilIndependiente.id))
     || perfilIndependiente;
 
@@ -3452,6 +3761,9 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
       : chairRentType === 'daily' ? rentValue * daysInMonth
         : chairRentType === 'weekly' ? rentValue * daysInMonth / 7
           : rentValue;
+  const independentSuppliesSpentToday = independentSupplies
+    .filter(supply => supply.purchasedAt === fechaLocalIso(new Date(currentTime)))
+    .reduce((total, supply) => total + (Number(supply.price) || 0), 0);
   const independentBookingUrl = `${window.location.origin}${window.location.pathname}?codigo=${encodeURIComponent(perfilIndependiente.codigoPublico || perfilIndependiente.id)}`;
 
   useEffect(() => {
@@ -3462,9 +3774,10 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
       setIndependentProfileError(`No se pudo leer la cartera local: ${error.message}`);
     }
     setPersonalGoals(Array.isArray(perfilIndependiente.personalGoals) ? perfilIndependiente.personalGoals : []);
+    setIndependentSupplies(Array.isArray(perfilIndependiente.independentSupplies) ? perfilIndependiente.independentSupplies : []);
     setChairRentType(perfilIndependiente.chairRentType || 'monthly');
     setChairRentValue(perfilIndependiente.chairRentValue || 0);
-  }, [independentProfileStorageId, perfilIndependiente.personalGoals, perfilIndependiente.chairRentType, perfilIndependiente.chairRentValue]);
+  }, [independentProfileStorageId, perfilIndependiente.personalGoals, perfilIndependiente.independentSupplies, perfilIndependiente.chairRentType, perfilIndependiente.chairRentValue]);
 
   const actualizarPerfilActual = (nuevoPerfil) => {
     const actualizados = perfilesIndependientes.map(pi => pi.id === nuevoPerfil.id ? nuevoPerfil : pi);
@@ -3535,6 +3848,44 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
       chair_rent_type: chairRentType,
       chair_rent_value: amount
     }, { chairRentType, chairRentValue: amount });
+  };
+
+  const handleSaveIndependentSupply = async (event) => {
+    event.preventDefault();
+    const name = newIndependentSupplyName.trim();
+    const price = Number(newIndependentSupplyPrice);
+    if (!name || !Number.isFinite(price) || price < 0) {
+      setIndependentProfileError('Ingresa el nombre y un precio válido para el insumo.');
+      return;
+    }
+    const updated = [...independentSupplies, {
+      id: `independent-supply-${Date.now()}`,
+      name,
+      price,
+      purchasedAt: fechaLocalIso(new Date(currentTime))
+    }];
+    try {
+      if (!onSaveSupplies) throw new Error('No está disponible la persistencia del espacio de insumos.');
+      await onSaveSupplies(perfilIndependiente, updated);
+      setIndependentSupplies(updated);
+      setNewIndependentSupplyName('');
+      setNewIndependentSupplyPrice('');
+      setIndependentProfileError('');
+    } catch (error) {
+      setIndependentProfileError(error.message || 'No se pudo guardar el insumo.');
+    }
+  };
+
+  const handleRemoveIndependentSupply = async (supplyId) => {
+    const updated = independentSupplies.filter(supply => supply.id !== supplyId);
+    try {
+      if (!onSaveSupplies) throw new Error('No está disponible la persistencia del espacio de insumos.');
+      await onSaveSupplies(perfilIndependiente, updated);
+      setIndependentSupplies(updated);
+      setIndependentProfileError('');
+    } catch (error) {
+      setIndependentProfileError(error.message || 'No se pudo eliminar el insumo.');
+    }
   };
 
   const handleCrearServicioPropio = (e) => {
@@ -3679,10 +4030,17 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
             {!supabaseConfigured && <> | La contraseña no se muestra en pantalla.</>}
           </p>
           <CodigoBusqueda codigo={perfilIndependiente.codigoPublico || perfilIndependiente.id} />
+          <ProfilePhotoUploader
+            nombre={perfilIndependiente.propietario || perfilIndependiente.nombreBarberia}
+            photo={perfilIndependiente.profilePhoto || ''}
+            onChange={photo => onSaveProfilePhoto(perfilIndependiente, photo)}
+          />
           <LogoUploader
             nombre={perfilIndependiente.nombreBarberia}
             logo={perfilIndependiente.logo || ''}
-            onChange={(logo) => actualizarPerfilActual({ ...perfilIndependiente, logo })}
+            onChange={logo => onSaveLogo
+              ? onSaveLogo(perfilIndependiente, logo)
+              : actualizarPerfilActual({ ...perfilIndependiente, logo })}
           />
         </div>
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -3713,7 +4071,40 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
           onRedeem={onRedeemSubscription}
           subscriptionExpiresAt={perfilIndependiente?.subscription_expires_at}
           currentTime={currentTime}
+          visible={activeRole === 'barbero_independiente'}
         />
+      )}
+      {independentSelfManagementVisible && (
+        <section aria-label="Espacio de autogestión" style={{ backgroundColor: '#0f172a', border: '1px solid #3b82f6', borderRadius: '10px', padding: '12px', display: 'grid', gap: '6px' }}>
+          <h3 style={{ margin: 0, color: '#93c5fd', fontSize: '13px' }}>Espacio de autogestión</h3>
+          <p style={{ margin: 0, color: '#cbd5e1', fontSize: '10px' }}>Este espacio fue habilitado por el desarrollador para tu perfil. Aquí puedes gestionar tu agenda, clientes, metas e ingresos.</p>
+          <p style={{ margin: 0, color: '#a5b4fc', fontSize: '10px' }}>
+            {independentSelfManagement.paused
+              ? `Temporizador pausado (${formatRemainingTime(independentSelfManagementRemaining)})`
+              : `Tiempo disponible: ${formatRemainingTime(independentSelfManagementRemaining)}`}
+          </p>
+        </section>
+      )}
+      {perfilIndependiente.independentSuppliesEnabled === true && (
+        <section aria-label="Espacio de insumos" style={{ backgroundColor: '#0f172a', border: '1px solid #3b82f6', borderRadius: '10px', padding: '12px', display: 'grid', gap: '9px' }}>
+          <div>
+            <h3 style={{ margin: 0, color: '#93c5fd', fontSize: '13px' }}>Espacio de insumos</h3>
+            <p style={{ margin: '4px 0 0', color: '#94a3b8', fontSize: '10px' }}>Registra compras y consulta el total de insumos de hoy, separado de tu caja.</p>
+          </div>
+          <form onSubmit={handleSaveIndependentSupply} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '7px' }}>
+            <input aria-label="Nombre del insumo independiente" value={newIndependentSupplyName} onChange={event => setNewIndependentSupplyName(event.target.value)} placeholder="Nombre del producto/insumo" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '7px', borderRadius: '5px', fontSize: '10px' }} />
+            <input aria-label="Precio del insumo independiente" type="number" min="0" value={newIndependentSupplyPrice} onChange={event => setNewIndependentSupplyPrice(event.target.value)} placeholder="Precio COP" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '7px', borderRadius: '5px', fontSize: '10px' }} />
+            <button type="submit" style={{ backgroundColor: '#2563eb', color: '#fff', border: 0, borderRadius: '5px', padding: '7px 10px', fontWeight: 'bold', cursor: 'pointer' }}>Guardar insumo</button>
+          </form>
+          {independentSupplies.map(supply => (
+            <div key={supply.id} style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', color: '#cbd5e1', fontSize: '10px', borderTop: '1px solid #1e293b', paddingTop: '6px' }}>
+              <span>{supply.name} · ${(Number(supply.price) || 0).toLocaleString('es-CO')}</span>
+              <button type="button" onClick={() => handleRemoveIndependentSupply(supply.id)} style={{ backgroundColor: '#7f1d1d', color: '#fecaca', border: 0, borderRadius: '4px', padding: '4px 7px', cursor: 'pointer' }}>Eliminar</button>
+            </div>
+          ))}
+          <p style={{ margin: 0, color: '#cbd5e1', fontSize: '10px' }}>Insumos comprados hoy: <strong style={{ color: '#fbbf24' }}>${independentSuppliesSpentToday.toLocaleString('es-CO')}</strong></p>
+          {independentProfileError && <p role="alert" style={{ margin: 0, color: '#fca5a5', fontSize: '10px' }}>{independentProfileError}</p>}
+        </section>
       )}
       {uiMode !== 'basic' && supabaseConfigured && !isDeveloperView && (
         <RealtimeAppointmentAlerts
@@ -3987,7 +4378,7 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
   );
 }
 
-function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActualizarCita, onEliminarCita, currentTime, barberos, setBarberos, productos, setProductos, servicios, setServicios, devConfig, platformDeveloperConfig, onRedeemSubscription, onToggleBarberSelfManagement, licenciaVencida, incentivos, setIncentivos, credencialesAdmin, setCredencialesAdmin, tenantPrincipal, setTenants, tenants, agendaPausadaSede, bookingBlackouts, setBookingBlackouts, chairFeeConfig, setChairFeeConfig, logo, onLogoChange, showPlanInfo = false, uiMode = 'full', membershipPlanName = '', membershipPriceCop = 0, membershipMaxBarbers = 4, membershipExpiresAt }) {
+function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActualizarCita, onEliminarCita, currentTime, barberos, setBarberos, productos, setProductos, servicios, setServicios, devConfig, platformDeveloperConfig, onRedeemSubscription, onToggleBarberSelfManagement, licenciaVencida, incentivos, setIncentivos, credencialesAdmin, setCredencialesAdmin, tenantPrincipal, setTenants, tenants, agendaPausadaSede, bookingBlackouts, setBookingBlackouts, chairFeeConfig, setChairFeeConfig, logo, onLogoChange, profilePhoto = '', onSaveProfilePhoto, showPlanInfo = false, uiMode = 'full', membershipPlanName = '', membershipPriceCop = 0, membershipMaxBarbers = 4, membershipExpiresAt }) {
   const [tab, setTab] = useState('resumen');
   const isDeveloperView = usuario?.role === 'superadmin';
   const isBasicMode = uiMode === 'basic';
@@ -4224,6 +4615,7 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
           onRedeem={onRedeemSubscription}
           subscriptionExpiresAt={tenantActivo?.subscription_expires_at}
           currentTime={currentTime}
+          visible
         />
       </div>
     );
@@ -4573,7 +4965,9 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
       return;
     }
 
-    const entityId = `barbero-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    let entityId = `barbero-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    let createdAuthUserId = null;
+    let reactivated = false;
     const createdAt = new Date();
     const isIndefinite = isDeveloperView && newBarberPlan.kind === 'indefinite';
     const expiresAt = isIndefinite
@@ -4581,7 +4975,7 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
       : new Date(createdAt.getTime() + (isDeveloperView ? subscriptionDays : 30) * DAY_MS).toISOString();
     if (supabaseConfigured) {
       try {
-        await requestStaffApi('/api/staff/create', {
+        const result = await requestStaffApi('/api/staff/create', {
           method: 'POST',
           body: JSON.stringify({
             role: 'barber',
@@ -4597,6 +4991,9 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
             } : {})
           })
         });
+        entityId = result.entityId || entityId;
+        createdAuthUserId = result.userId || null;
+        reactivated = result.reactivated === true;
       } catch (error) {
         alert(error.message);
         return;
@@ -4608,15 +5005,21 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
         tenantId: tenantActivo.id,
         actor: usuario,
         actionType: 'barber_created',
-        details: { target_id: entityId, target_name: nuevoNombreBarbero.trim(), tenant_id: tenantActivo.id }
+        details: {
+          target_id: entityId,
+          target_name: nuevoNombreBarbero.trim(),
+          tenant_id: tenantActivo.id,
+          reactivated
+        }
       });
     } catch (error) {
       setOutsideHoursError(`El barbero se creó, pero no se pudo registrar el alta en auditoría: ${error.message}`);
     }
 
-    setBarberos([...barberos, {
+    const newBarber = {
       id: entityId,
       entityId,
+      authUserId: createdAuthUserId,
       username: nuevoUsernameBarbero.toLowerCase().trim(),
       nombre: nuevoNombreBarbero.trim(),
       especialidad: especialidad || 'Barbero Profesional', 
@@ -4633,7 +5036,13 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
       accessBlocked: false,
       isLocked: false,
       sedeId: tenantActivo.id
-    }]);
+    };
+    setBarberos(current => {
+      if (current.some(barber => barber.id === entityId)) {
+        return current.map(barber => barber.id === entityId ? newBarber : barber);
+      }
+      return [...current, newBarber];
+    });
     setNuevoNombreBarbero('');
     setNuevoUsernameBarbero('');
     setNuevaClaveBarbero('');
@@ -4641,7 +5050,9 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
     setEspecialidad('');
     setNewBarberPlan(defaultSubscriptionPlan());
     alert(supabaseConfigured
-      ? '¡Barbero creado! Ya puede ingresar con su correo y contraseña de Supabase.'
+      ? reactivated
+        ? 'Perfil de barbero reactivado. El barbero debe ingresar con la contraseña que ya tenía en Supabase.'
+        : '¡Barbero creado! Ya puede ingresar con su correo y contraseña de Supabase.'
       : '¡Barbero creado y vinculado a esta sede exitosamente!');
   };
 
@@ -4812,6 +5223,11 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
           <h2 style={{ fontSize: '20px', fontWeight: 'bold', color: '#fbbf24', margin: 0 }}>Panel Administrativo General ({tenantActivo?.nombreBarberia})</h2>
           <p style={{ color: '#94a3b8', fontSize: '11px', margin: '2px 0 0 0' }}>Suscripción: <strong style={{ color: '#38bdf8' }}>{etiquetaSuscripcion(tenantActivo, currentTime)}</strong> | Control de ingresos y stock de productos</p>
           <CodigoBusqueda codigo={tenantActivo?.codigoPublico || tenantActivo?.id} />
+          <ProfilePhotoUploader
+            nombre={tenantActivo?.dueno || tenantActivo?.nombreBarberia || 'administrador'}
+            photo={profilePhoto}
+            onChange={photo => onSaveProfilePhoto(tenantActivo, photo)}
+          />
           {!isBasicMode && <LogoUploader nombre={tenantActivo?.nombreBarberia || 'la barbería'} logo={logo} onChange={onLogoChange} />}
         </div>
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -4829,6 +5245,7 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
           onRedeem={onRedeemSubscription}
           subscriptionExpiresAt={tenantActivo?.subscription_expires_at}
           currentTime={currentTime}
+          visible
         />
       )}
       {showPlanInfo && (
@@ -5502,6 +5919,8 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
   const [noticeUserId, setNoticeUserId] = useState('');
   const [barberNews, setBarberNews] = useState([]);
   const [barberNewsError, setBarberNewsError] = useState('');
+  const [accountEmailsByUserId, setAccountEmailsByUserId] = useState({});
+  const [accountEmailsError, setAccountEmailsError] = useState('');
   const [seenBarberNewsIds, setSeenBarberNewsIds] = useState(() => {
     try {
       return JSON.parse(localStorage.getItem('gol_cut_seen_barber_news') || '[]');
@@ -5509,6 +5928,14 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       return [];
     }
   });
+  const [hiddenBarberNewsIds, setHiddenBarberNewsIds] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('gol_cut_hidden_barber_news') || '[]');
+    } catch {
+      return [];
+    }
+  });
+  const [barberNewsDeletingId, setBarberNewsDeletingId] = useState('');
   const [newSaasPlan, setNewSaasPlan] = useState({
     name: '',
     target_role: 'barbershop',
@@ -5526,6 +5953,27 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     profileId: developerSettingsProfileId,
     awaitingConfig: !platformDeveloperConfig
   });
+
+  useEffect(() => {
+    if (!supabaseConfigured || !usuarioAutenticado?.id) return undefined;
+    let active = true;
+    requestStaffApi('/api/dev/account-emails', { method: 'GET' })
+      .then(result => {
+        if (!active) return;
+        const emailMap = (result.userEmails || []).reduce((map, item) => {
+          map[item.userId] = item.email;
+          return map;
+        }, {});
+        setAccountEmailsByUserId(emailMap);
+        setAccountEmailsError('');
+      })
+      .catch(error => {
+        if (active) setAccountEmailsError(error.message || 'No se pudieron cargar los correos de las cuentas.');
+      });
+    return () => {
+      active = false;
+    };
+  }, [usuarioAutenticado?.id]);
 
   useEffect(() => {
     const sync = developerSettingsSync.current;
@@ -5627,7 +6075,9 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
   const [newIndependentPriceCop, setNewIndependentPriceCop] = useState(0);
   const [newIndependentShowPlanInfo, setNewIndependentShowPlanInfo] = useState(false);
   const [newIndependentUiMode, setNewIndependentUiMode] = useState('full');
+  const [newIndependentSuppliesEnabled, setNewIndependentSuppliesEnabled] = useState(false);
   const [newIndependentShowChairRent, setNewIndependentShowChairRent] = useState(false);
+  const [editMembershipIndependentSuppliesEnabled, setEditMembershipIndependentSuppliesEnabled] = useState(false);
   const [selfManagementControlsError, setSelfManagementControlsError] = useState('');
   const [manualAccountLockBusyKey, setManualAccountLockBusyKey] = useState('');
   const [independentWarningControlsError, setIndependentWarningControlsError] = useState('');
@@ -5645,6 +6095,9 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
   const [paymentAccountHolder, setPaymentAccountHolder] = useState(platformDeveloperConfig?.payment_account_holder || '');
   const [paymentLinkUrl, setPaymentLinkUrl] = useState(platformDeveloperConfig?.payment_link_url || '');
   const [heartbeatEnabled, setHeartbeatEnabled] = useState(platformDeveloperConfig?.dev_heartbeat_enabled === true);
+  const [heartbeatSaving, setHeartbeatSaving] = useState(false);
+  const [heartbeatError, setHeartbeatError] = useState('');
+  const [heartbeatMessage, setHeartbeatMessage] = useState('');
   const [inactivityDays, setInactivityDays] = useState(String(platformDeveloperConfig?.dev_inactivity_days ?? 30));
   const [successorName, setSuccessorName] = useState(platformDeveloperConfig?.successor_name || '');
   const [successorEmail, setSuccessorEmail] = useState(platformDeveloperConfig?.successor_email || '');
@@ -5778,6 +6231,37 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       setSeenBarberNewsIds(updated);
     } catch (error) {
       setBarberNewsError(`No se pudo guardar el estado de lectura: ${error.message}`);
+    }
+  };
+
+  const hideBarberNews = (newsId) => {
+    const updated = hiddenBarberNewsIds.includes(newsId)
+      ? hiddenBarberNewsIds
+      : [...hiddenBarberNewsIds, newsId];
+    try {
+      localStorage.setItem('gol_cut_hidden_barber_news', JSON.stringify(updated));
+      setHiddenBarberNewsIds(updated);
+    } catch (error) {
+      setBarberNewsError(`No se pudo ocultar la novedad: ${error.message}`);
+    }
+  };
+
+  const deleteBarberNews = async (newsId) => {
+    if (!supabaseConfigured || !supabase) {
+      setBarberNewsError('Conecta Supabase para eliminar novedades del historial.');
+      return;
+    }
+    if (!window.confirm('¿Eliminar definitivamente este registro del historial?')) return;
+    setBarberNewsDeletingId(newsId);
+    setBarberNewsError('');
+    try {
+      const { error } = await supabase.from('audit_logs').delete().eq('id', newsId);
+      if (error) throw error;
+      setBarberNews(current => current.filter(event => event.id !== newsId));
+    } catch (error) {
+      setBarberNewsError(error.message || 'No se pudo eliminar el registro del historial.');
+    } finally {
+      setBarberNewsDeletingId('');
     }
   };
 
@@ -5943,18 +6427,28 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
 
   const applySaasPlanToForm = (role, planId) => {
     const plan = saasPlans.find(item => String(item.id) === String(planId));
-    if (!plan) return;
+    if (!plan) {
+      if (role === 'barbershop') setNewTenantSaasPlanId('');
+      else setNewIndependentSaasPlanId('');
+      return;
+    }
     const subscriptionPlan = { kind: 'preset', days: Number(plan.duration_days) };
+    const components = getSaasPlanComponents(plan, role);
     if (role === 'barbershop') {
       setNewTenantSaasPlanId(String(plan.id));
       setNewTenantPlan(subscriptionPlan);
       setNewTenantMaxBarbers(Number(plan.max_barbers) || 4);
       setNewTenantPriceCop(Number(plan.price_cop) || 0);
+      if (components.uiMode) setNewTenantUiMode(components.uiMode);
+      setNewTenantShowPlanInfo(true);
     } else {
       setNewIndependentSaasPlanId(String(plan.id));
       setNewIndependentPlan(subscriptionPlan);
       setNewIndependentMaxBarbers(Number(plan.max_barbers) || 1);
       setNewIndependentPriceCop(Number(plan.price_cop) || 0);
+      if (components.uiMode) setNewIndependentUiMode(components.uiMode);
+      setNewIndependentShowPlanInfo(true);
+      if (components.tier) setNewIndependentSuppliesEnabled(components.suppliesEnabled);
     }
   };
 
@@ -5977,7 +6471,10 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       showPlanInfo: Boolean(values.showPlanInfo),
       uiMode: values.uiMode === 'basic' ? 'basic' : 'full',
       saasPlanId: values.planId || '',
-      saasPlanName: values.planName || ''
+      saasPlanName: values.planName || '',
+      ...(kind === 'independent' ? {
+        independentSuppliesEnabled: values.independentSuppliesEnabled === true
+      } : {})
     };
     const tenantId = kind === 'tenant' ? account.id : (account.sedeId || account.id);
     const currentTenant = tenants.find(item => item.id === tenantId);
@@ -6038,6 +6535,22 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     setEditMembershipPriceCop(Number(account.priceCop) || 0);
     setEditMembershipShowPlanInfo(Boolean(account.showPlanInfo));
     setEditMembershipUiMode(account.uiMode === 'basic' ? 'basic' : 'full');
+    setEditMembershipIndependentSuppliesEnabled(account.independentSuppliesEnabled === true);
+  };
+
+  const applySaasPlanToMembershipEditor = (kind, planId) => {
+    const plan = saasPlans.find(item => String(item.id) === String(planId));
+    setEditMembershipPlanId(planId);
+    setEditMembershipPlanName(plan?.name || '');
+    if (!plan) return;
+    const components = getSaasPlanComponents(plan, kind === 'tenant' ? 'barbershop' : 'independent');
+    setEditMembershipMaxBarbers(Number(plan.max_barbers) || (kind === 'tenant' ? 4 : 1));
+    setEditMembershipPriceCop(Number(plan.price_cop) || 0);
+    if (components.uiMode) setEditMembershipUiMode(components.uiMode);
+    setEditMembershipShowPlanInfo(true);
+    if (kind === 'independent' && components.tier) {
+      setEditMembershipIndependentSuppliesEnabled(components.suppliesEnabled);
+    }
   };
 
   const guardarEdicionMembresia = async (event, account, kind) => {
@@ -6048,7 +6561,10 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       showPlanInfo: Boolean(account.showPlanInfo),
       uiMode: account.uiMode === 'basic' ? 'basic' : 'full',
       planId: account.saasPlanId || '',
-      planName: account.membershipPlanName || ''
+      planName: account.membershipPlanName || '',
+      ...(kind === 'independent' ? {
+        independentSuppliesEnabled: account.independentSuppliesEnabled === true
+      } : {})
     };
     const selectedPlan = saasPlans.find(item => String(item.id) === String(editMembershipPlanId));
     const next = {
@@ -6057,7 +6573,10 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       showPlanInfo: editMembershipShowPlanInfo,
       uiMode: editMembershipUiMode,
       planId: editMembershipPlanId,
-      planName: selectedPlan?.name || editMembershipPlanName
+      planName: selectedPlan?.name || editMembershipPlanName,
+      ...(kind === 'independent' ? {
+        independentSuppliesEnabled: editMembershipIndependentSuppliesEnabled
+      } : {})
     };
     if (!Number.isInteger(next.maxBarbers) || next.maxBarbers < 1
       || String(editMembershipPriceCop).trim() === ''
@@ -6270,6 +6789,22 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       if (result.warning) alert(result.warning);
     } catch (error) {
       alert(error.message || 'No se pudo actualizar la opción de alquiler de puesto.');
+    }
+  };
+
+  const handleSetIndependentSupplies = async (profile, enabled) => {
+    try {
+      await persistAccountMembership(profile, 'independent', {
+        maxBarbers: Number(profile.maxBarbers) || 1,
+        priceCop: Number(profile.priceCop) || 0,
+        showPlanInfo: Boolean(profile.showPlanInfo),
+        uiMode: profile.uiMode === 'basic' ? 'basic' : 'full',
+        planId: profile.saasPlanId || '',
+        planName: profile.membershipPlanName || '',
+        independentSuppliesEnabled: enabled
+      });
+    } catch (error) {
+      alert(error.message || 'No se pudo actualizar el espacio de insumos del perfil independiente.');
     }
   };
 
@@ -6972,6 +7507,14 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     const expiresAt = isIndefinite
       ? null
       : new Date(createdAt.getTime() + subscriptionDays * DAY_MS).toISOString();
+    const membership = {
+      maxBarbers: Number(newTenantMaxBarbers),
+      priceCop: Number(newTenantPriceCop),
+      showPlanInfo: Boolean(newTenantShowPlanInfo),
+      uiMode: newTenantUiMode,
+      saasPlanId: newTenantSaasPlanId,
+      saasPlanName: saasPlans.find(plan => String(plan.id) === String(newTenantSaasPlanId))?.name || ''
+    };
     let createdUserId = null;
     if (supabaseConfigured) {
       try {
@@ -6987,20 +7530,14 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
             username: nuevoUserTenant.trim(),
             displayName: nuevoDuenoBarberia.trim(),
             subscriptionDays: isIndefinite ? null : subscriptionDays,
-            isIndefinite
+            isIndefinite,
+            membership
           })
         });
         createdUserId = result.userId;
-        await persistAccountMembership({ id, authUserId: createdUserId }, 'tenant', {
-          maxBarbers: newTenantMaxBarbers,
-          priceCop: newTenantPriceCop,
-          showPlanInfo: newTenantShowPlanInfo,
-          uiMode: newTenantUiMode,
-          planId: newTenantSaasPlanId,
-          planName: saasPlans.find(plan => String(plan.id) === String(newTenantSaasPlanId))?.name || ''
-        });
       } catch (error) {
-        alert(`La cuenta se creó, pero no se pudo guardar su plan SaaS: ${error.message}`);
+        alert(`No se pudo crear la barbería con el plan seleccionado: ${error.message}`);
+        return;
       }
     }
 
@@ -7018,17 +7555,18 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       expiresAt,
       isIndefinite,
       diasRestantes: isIndefinite ? null : subscriptionDays,
+      app_settings: { saasMembership: membership },
       createdAt: createdAt.toISOString(),
       whatsappContacto: nuevoWpBarberia.trim() || '573001234567',
       usernameAdmin: nuevoUserTenant.trim().toLowerCase(),
       passwordAdmin: supabaseConfigured ? '' : nuevoPassTenant.trim(),
       authUserId: createdUserId,
-      maxBarbers: Number(newTenantMaxBarbers) || 4,
-      priceCop: Number(newTenantPriceCop) || 0,
-      showPlanInfo: Boolean(newTenantShowPlanInfo),
-      uiMode: newTenantUiMode,
-      saasPlanId: newTenantSaasPlanId,
-      membershipPlanName: saasPlans.find(plan => String(plan.id) === String(newTenantSaasPlanId))?.name || ''
+      maxBarbers: membership.maxBarbers || 4,
+      priceCop: membership.priceCop || 0,
+      showPlanInfo: membership.showPlanInfo,
+      uiMode: membership.uiMode,
+      saasPlanId: membership.saasPlanId,
+      membershipPlanName: membership.saasPlanName
     };
 
     setTenants([...tenants, nuevaSede]);
@@ -7166,6 +7704,15 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     const expiresAt = isIndefinite
       ? null
       : new Date(createdAt.getTime() + subscriptionDays * DAY_MS).toISOString();
+    const membership = {
+      maxBarbers: Number(newIndependentMaxBarbers),
+      priceCop: Number(newIndependentPriceCop),
+      showPlanInfo: Boolean(newIndependentShowPlanInfo),
+      uiMode: newIndependentUiMode,
+      saasPlanId: newIndependentSaasPlanId,
+      saasPlanName: saasPlans.find(plan => String(plan.id) === String(newIndependentSaasPlanId))?.name || '',
+      independentSuppliesEnabled: newIndependentSuppliesEnabled
+    };
     let createdUserId = null;
     if (supabaseConfigured) {
       try {
@@ -7181,20 +7728,14 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
             username: nuevoIndepUser.trim(),
             displayName: nuevoIndepPropietario.trim(),
             subscriptionDays: isIndefinite ? null : subscriptionDays,
-            isIndefinite
+            isIndefinite,
+            membership
           })
         });
         createdUserId = result.userId;
-        await persistAccountMembership({ id, authUserId: createdUserId }, 'independent', {
-          maxBarbers: newIndependentMaxBarbers,
-          priceCop: newIndependentPriceCop,
-          showPlanInfo: newIndependentShowPlanInfo,
-          uiMode: newIndependentUiMode,
-          planId: newIndependentSaasPlanId,
-          planName: saasPlans.find(plan => String(plan.id) === String(newIndependentSaasPlanId))?.name || ''
-        });
       } catch (error) {
-        alert(`El perfil se creó, pero no se pudo guardar su plan SaaS: ${error.message}`);
+        alert(`No se pudo crear el perfil independiente con el plan seleccionado: ${error.message}`);
+        return;
       }
     }
     let chairRentPreferenceWarning = '';
@@ -7227,13 +7768,21 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       createdAt: createdAt.toISOString(),
       accessBlocked: false,
       diasRestantes: isIndefinite ? null : subscriptionDays,
-      maxBarbers: Number(newIndependentMaxBarbers) || 1,
-      priceCop: Number(newIndependentPriceCop) || 0,
-      showPlanInfo: Boolean(newIndependentShowPlanInfo),
+      app_settings: {
+        independentServices: {
+          [id]: [{ id: 'si1', nombre: 'Corte Ejecutivo Solo', precio: 30000, duracion: '30 min' }]
+        },
+        saasMembership: membership
+      },
+      maxBarbers: membership.maxBarbers || 1,
+      priceCop: membership.priceCop || 0,
+      showPlanInfo: membership.showPlanInfo,
       showChairRent: Boolean(newIndependentShowChairRent),
-      uiMode: newIndependentUiMode,
-      saasPlanId: newIndependentSaasPlanId,
-      membershipPlanName: saasPlans.find(plan => String(plan.id) === String(newIndependentSaasPlanId))?.name || '',
+      uiMode: membership.uiMode,
+      saasPlanId: membership.saasPlanId,
+      membershipPlanName: membership.saasPlanName,
+      independentSuppliesEnabled: membership.independentSuppliesEnabled,
+      independentSupplies: [],
       agendaPausada: false,
       mensajePausa: 'Lo siento, hoy no tendré servicio de barbería independiente.',
       ingresosMesAnterior: 1200000,
@@ -7253,6 +7802,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     setNewIndependentMaxBarbers(1);
     setNewIndependentPriceCop(0);
     setNewIndependentShowPlanInfo(false);
+    setNewIndependentSuppliesEnabled(false);
     setNewIndependentShowChairRent(false);
     setNewIndependentUiMode('full');
     alert(supabaseConfigured
@@ -7460,6 +8010,27 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     }
   };
 
+  const saveHeartbeatSetting = async () => {
+    if (!supabaseConfigured || !supabase || !platformDeveloperConfig) {
+      setHeartbeatError('No se pudo cargar platform_developer_config en Supabase.');
+      return;
+    }
+    setHeartbeatSaving(true);
+    setHeartbeatError('');
+    setHeartbeatMessage('');
+    try {
+      const updated = await updateDeveloperConfigFields(supabase, platformDeveloperConfig, {
+        dev_heartbeat_enabled: heartbeatEnabled
+      });
+      setPlatformDeveloperConfig(updated);
+      setHeartbeatMessage(`Prueba de vida ${heartbeatEnabled ? 'habilitada' : 'deshabilitada'} y guardada.`);
+    } catch (error) {
+      setHeartbeatError(error.message || 'No se pudo guardar la prueba de vida.');
+    } finally {
+      setHeartbeatSaving(false);
+    }
+  };
+
   const saveDeveloperSettings = async (event) => {
     event.preventDefault();
     setDeveloperSettingsSaving(true);
@@ -7518,13 +8089,12 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
         payment_breb_key: paymentBrebKey.trim() || null,
         payment_account_holder: paymentAccountHolder.trim() || null,
         payment_link_url: paymentLinkUrl.trim() || null,
-        dev_heartbeat_enabled: heartbeatEnabled,
         dev_inactivity_days: inactivityDaysValue,
         successor_name: successorName.trim() || null,
         successor_email: successorEmail.trim().toLowerCase() || null
       });
       setPlatformDeveloperConfig(updated);
-      setDeveloperSettingsMessage('Configuración de recaudo, prueba de vida y sucesión guardada.');
+      setDeveloperSettingsMessage('Configuración de recaudo y sucesión guardada.');
     } catch (error) {
       setDeveloperSettingsError(error.message || 'No se pudo guardar la configuración del desarrollador.');
     } finally {
@@ -7585,10 +8155,13 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
   };
 
   const activationTargets = [
-    ...tenants.map(account => ({ id: account.id, name: account.nombreBarberia, kind: 'tenant' })),
-    ...barberos.map(account => ({ id: account.id, name: account.nombre, kind: 'booking_entity' })),
+    ...tenantsDeBarberia.map(account => ({ id: account.id, name: account.nombreBarberia, kind: 'tenant' })),
     ...perfilesIndependientes.map(account => ({ id: account.id, name: account.nombreBarberia, kind: 'booking_entity' }))
   ];
+  const withAccountEmail = account => ({
+    ...account,
+    email: accountEmailsByUserId[account.authUserId] || account.email || ''
+  });
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', width: '100%', boxSizing: 'border-box' }}>
@@ -7626,18 +8199,42 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
         </div>
       </section>
 
-      <section style={{ backgroundColor: '#0f172a', border: '1px solid #b45309', padding: '16px', borderRadius: '12px' }}>
-        <h3 style={{ margin: '0 0 10px', color: '#fbbf24', fontSize: '14px' }}>Recaudo, prueba de vida y sucesión</h3>
+      <details style={{ backgroundColor: '#0f172a', border: '1px solid #b45309', borderRadius: '12px' }}>
+        <summary style={{ padding: '16px', color: '#fbbf24', fontSize: '14px', fontWeight: 'bold', cursor: 'pointer' }}>
+          Recaudo, prueba de vida y sucesión
+        </summary>
+      <section style={{ padding: '0 16px 16px' }}>
         <form onSubmit={saveDeveloperSettings} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '8px' }}>
           <input value={paymentMethodLabel} onChange={event => setPaymentMethodLabel(event.target.value)} aria-label="Medio de pago" placeholder="Medio de pago (ej. Nequi)" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
           <input value={paymentAccountNumber} onChange={event => setPaymentAccountNumber(event.target.value)} aria-label="Número de cuenta de recaudo" placeholder="Número de cuenta Nequi / Bancolombia" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
           <input value={paymentBrebKey} onChange={event => setPaymentBrebKey(event.target.value)} aria-label="Llave Bre-B" placeholder="Llave Bre-B" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
           <input value={paymentAccountHolder} onChange={event => setPaymentAccountHolder(event.target.value)} aria-label="Titular de la cuenta" placeholder="Titular de la cuenta" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
           <input type="url" value={paymentLinkUrl} onChange={event => setPaymentLinkUrl(event.target.value)} aria-label="Enlace de pago" placeholder="Enlace de pago (opcional)" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
-          <label style={{ display: 'flex', alignItems: 'center', gap: '7px', color: '#fde68a', fontSize: '11px' }}>
-            <input type="checkbox" checked={heartbeatEnabled} onChange={event => setHeartbeatEnabled(event.target.checked)} />
-            Prueba de vida del desarrollador
-          </label>
+          <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px', gridColumn: '1 / -1' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '7px', color: '#fde68a', fontSize: '11px' }}>
+              <input
+                type="checkbox"
+                aria-label="Prueba de vida del desarrollador"
+                checked={heartbeatEnabled}
+                onChange={event => {
+                  setHeartbeatEnabled(event.target.checked);
+                  setHeartbeatMessage('');
+                  setHeartbeatError('');
+                }}
+              />
+              Prueba de vida del desarrollador
+            </label>
+            <button
+              type="button"
+              onClick={saveHeartbeatSetting}
+              disabled={!supabaseConfigured || !platformDeveloperConfig || heartbeatSaving}
+              style={{ backgroundColor: '#92400e', color: '#fff', border: 0, borderRadius: '5px', padding: '7px', fontSize: '10px', fontWeight: 'bold', cursor: heartbeatSaving ? 'wait' : 'pointer' }}
+            >
+              {heartbeatSaving ? 'Confirmando…' : 'Confirmar y guardar estado'}
+            </button>
+            {heartbeatError && <span role="alert" style={{ color: '#fca5a5', fontSize: '10px' }}>{heartbeatError}</span>}
+            {heartbeatMessage && <span role="status" style={{ color: '#86efac', fontSize: '10px' }}>{heartbeatMessage}</span>}
+          </div>
           <label style={{ color: '#cbd5e1', fontSize: '11px' }}>Días de inactividad antes del modo seguro
             <input type="number" min="1" step="1" value={inactivityDays} onChange={event => setInactivityDays(event.target.value)} aria-label="Días de inactividad del desarrollador" style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', padding: '8px', borderRadius: '6px', fontSize: '11px' }} required />
           </label>
@@ -7657,6 +8254,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
         {developerSettingsError && <p role="alert" style={{ color: '#fca5a5', fontSize: '11px' }}>{developerSettingsError}</p>}
         {developerSettingsMessage && <p role="status" style={{ color: '#86efac', fontSize: '11px' }}>{developerSettingsMessage}</p>}
       </section>
+      </details>
 
       <section style={{ backgroundColor: '#0f172a', border: '1px solid #ca8a04', padding: '16px', borderRadius: '12px' }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
@@ -7804,12 +8402,15 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
         </div>
       </section>
 
-      <section style={{ backgroundColor: '#0f172a', border: '1px solid #f59e0b', padding: '16px', borderRadius: '12px' }}>
-        <h3 style={{ margin: '0 0 8px', color: '#fbbf24', fontSize: '14px' }}>Novedades de barberos</h3>
+      <details style={{ backgroundColor: '#0f172a', border: '1px solid #f59e0b', borderRadius: '12px' }}>
+        <summary style={{ padding: '16px', color: '#fbbf24', fontSize: '14px', fontWeight: 'bold', cursor: 'pointer' }}>
+          Novedades de barberos ({barberNews.filter(event => !hiddenBarberNewsIds.includes(event.id)).length})
+        </summary>
+      <section style={{ padding: '0 16px 16px' }}>
         {barberNewsError && <p role="alert" style={{ color: '#fca5a5', fontSize: '11px' }}>{barberNewsError}</p>}
-        {!barberNews.length && !barberNewsError && <p style={{ color: '#94a3b8', fontSize: '11px' }}>No hay altas o bajas registradas.</p>}
+        {!barberNews.some(event => !hiddenBarberNewsIds.includes(event.id)) && !barberNewsError && <p style={{ color: '#94a3b8', fontSize: '11px' }}>No hay altas o bajas visibles.</p>}
         <div style={{ display: 'grid', gap: '6px' }}>
-          {barberNews.map(event => {
+          {barberNews.filter(event => !hiddenBarberNewsIds.includes(event.id)).map(event => {
             const details = typeof event.details_before_after === 'string'
               ? (() => { try { return JSON.parse(event.details_before_after); } catch { return {}; } })()
               : (event.details_before_after || {});
@@ -7818,18 +8419,27 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
             const tenantName = tenants.find(tenant => tenant.id === event.tenant_id)?.nombreBarberia || 'Sede no identificada';
             const isSeen = seenBarberNewsIds.includes(event.id);
             const isDeletion = event.action_type.includes('deleted') || Boolean(after.disabled_at);
+            const isReactivation = details.reactivated === true;
             return (
-              <div key={event.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', backgroundColor: '#020617', border: '1px solid #334155', borderRadius: '6px', padding: '8px' }}>
+              <div key={event.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', backgroundColor: '#020617', border: `1px solid ${isReactivation ? '#059669' : '#334155'}`, borderRadius: '6px', padding: '8px' }}>
                 <span style={{ color: isSeen ? '#94a3b8' : '#fde68a', fontSize: '11px' }}>
-                  {isDeletion ? 'Baja' : 'Alta'}: {targetName} · {tenantName} · {event.created_at ? new Intl.DateTimeFormat('es-CO', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(event.created_at)) : ''}
+                  {isReactivation ? 'Reingreso/reactivado' : isDeletion ? 'Baja' : 'Alta'}: {targetName} · {tenantName} · {event.created_at ? new Intl.DateTimeFormat('es-CO', { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(event.created_at)) : ''}
                 </span>
-                {!isSeen && <button type="button" onClick={() => markBarberNewsSeen(event.id)} style={{ flexShrink: 0, backgroundColor: '#334155', color: '#fff', border: 0, borderRadius: '4px', padding: '5px 8px', cursor: 'pointer', fontSize: '10px' }}>Marcar vista</button>}
-                {isSeen && <span style={{ color: '#94a3b8', fontSize: '10px' }}>Vista</span>}
+                {isReactivation && <strong role="status" style={{ width: '100%', color: '#86efac', fontSize: '10px' }}>Aviso: un perfil que había sido dado de baja volvió a activarse.</strong>}
+                <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap' }}>
+                  {!isSeen && <button type="button" onClick={() => markBarberNewsSeen(event.id)} style={{ flexShrink: 0, backgroundColor: '#334155', color: '#fff', border: 0, borderRadius: '4px', padding: '5px 8px', cursor: 'pointer', fontSize: '10px' }}>Marcar vista</button>}
+                  {isSeen && <span style={{ color: '#94a3b8', fontSize: '10px', padding: '5px' }}>Vista</span>}
+                  <button type="button" aria-label={`Ocultar novedad ${targetName}`} onClick={() => hideBarberNews(event.id)} style={{ backgroundColor: '#475569', color: '#fff', border: 0, borderRadius: '4px', padding: '5px 8px', cursor: 'pointer', fontSize: '10px' }}>Ocultar</button>
+                  <button type="button" aria-label={`Eliminar novedad ${targetName}`} disabled={!supabaseConfigured || barberNewsDeletingId === event.id} onClick={() => deleteBarberNews(event.id)} style={{ backgroundColor: '#7f1d1d', color: '#fecaca', border: 0, borderRadius: '4px', padding: '5px 8px', cursor: barberNewsDeletingId === event.id ? 'wait' : 'pointer', fontSize: '10px' }}>
+                    {barberNewsDeletingId === event.id ? 'Eliminando…' : 'Eliminar'}
+                  </button>
+                </div>
               </div>
             );
           })}
         </div>
       </section>
+      </details>
 
       <div style={{ backgroundColor: '#0f172a', border: '1px solid #059669', padding: '16px', borderRadius: '12px' }}>
         <h3 style={{ margin: '0 0 8px 0', color: '#34d399', fontSize: '14px', display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -7897,10 +8507,11 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
         </button>
       </div>}
 
+      {accountEmailsError && <p role="alert" style={{ color: '#fca5a5', fontSize: '11px' }}>{accountEmailsError}</p>}
       <DeveloperGlobalAccounts
-        tenants={tenants}
-        barbers={barberos}
-        independentProfiles={perfilesIndependientes}
+        tenants={tenants.map(withAccountEmail)}
+        barbers={barberos.map(withAccountEmail)}
+        independentProfiles={perfilesIndependientes.map(withAccountEmail)}
         appointments={citas}
         currentTime={currentTime}
         canDelete={supabaseConfigured}
@@ -7960,7 +8571,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
         <h3 style={{ margin: '0 0 8px', color: '#c4b5fd', fontSize: '14px' }}>Catálogo privado de Planes SaaS y Cupos</h3>
         <p style={{ margin: '0 0 10px', color: '#94a3b8', fontSize: '11px' }}>Solo el Desarrollador ve el catálogo completo. Las cuentas reciben únicamente su membresía asignada.</p>
         <form onSubmit={handleCreateSaasPlan} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px' }}>
-          <input aria-label="Nombre del plan SaaS" value={newSaasPlan.name} onChange={event => setNewSaasPlan(current => ({ ...current, name: event.target.value }))} placeholder="Nombre del plan" required style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
+          <input aria-label="Nombre del plan SaaS" value={newSaasPlan.name} onChange={event => setNewSaasPlan(current => ({ ...current, name: event.target.value }))} placeholder="Nombre (incluye Básico o Superior)" required style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
           <select aria-label="Rol objetivo del plan" value={newSaasPlan.target_role} onChange={event => setNewSaasPlan(current => ({ ...current, target_role: event.target.value }))} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }}>
             <option value="barbershop">Barbería / sede</option>
             <option value="independent">Barbero independiente</option>
@@ -7973,12 +8584,40 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
         {!supabaseConfigured && <p style={{ color: '#fbbf24', fontSize: '11px' }}>Conecta Supabase para administrar el catálogo privado.</p>}
         {saasPlansLoading && <p style={{ color: '#94a3b8', fontSize: '11px' }}>Cargando planes…</p>}
         {saasPlansError && <p role="alert" style={{ color: '#fca5a5', fontSize: '11px' }}>{saasPlansError}</p>}
-        <div style={{ display: 'grid', gap: '6px', marginTop: '10px' }}>
-          {saasPlans.map(plan => (
-            <div key={plan.id} style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', alignItems: 'center', backgroundColor: '#020617', border: '1px solid #334155', borderRadius: '6px', padding: '8px', color: '#cbd5e1', fontSize: '11px' }}>
-              <span>{plan.name} · {plan.target_role} · {plan.duration_days} días · hasta {plan.max_barbers} barberos · {Number(plan.price_cop).toLocaleString('es-CO')} COP</span>
-              <button type="button" disabled={saasPlanSaving} onClick={() => handleDeleteSaasPlan(plan)} style={{ backgroundColor: '#7f1d1d', color: '#fecaca', border: 0, borderRadius: '4px', padding: '5px 8px', cursor: 'pointer' }}>Eliminar</button>
-            </div>
+        <div style={{ display: 'grid', gap: '12px', marginTop: '10px' }}>
+          {[
+            { role: 'barbershop', label: 'Perfiles administrados (ADM)' },
+            { role: 'independent', label: 'Perfiles independientes' }
+          ].map(group => (
+            <section key={group.role} aria-label={group.label} style={{ display: 'grid', gap: '8px', border: '1px solid #334155', borderRadius: '8px', padding: '10px' }}>
+              <h4 style={{ color: '#e2e8f0', fontSize: '12px', margin: 0 }}>{group.label}</h4>
+              {['basic', 'superior', 'custom'].map(tier => {
+                const tierPlans = saasPlans.filter(plan => (
+                  plan.target_role === group.role
+                  && (getSaasPlanComponents(plan, group.role).tier || 'custom') === tier
+                ));
+                if (!tierPlans.length) return null;
+                const title = tier === 'basic' ? 'Básico' : tier === 'superior' ? 'Superior' : 'Personalizado';
+                return (
+                  <div key={tier} style={{ display: 'grid', gap: '5px' }}>
+                    <strong style={{ color: '#a5b4fc', fontSize: '10px' }}>{title}</strong>
+                    {tierPlans.map(plan => {
+                      const components = getSaasPlanComponents(plan, group.role);
+                      return (
+                        <div key={plan.id} style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', alignItems: 'center', backgroundColor: '#020617', border: '1px solid #334155', borderRadius: '6px', padding: '8px', color: '#cbd5e1', fontSize: '11px' }}>
+                          <span>
+                            {plan.name} · {plan.duration_days} días · cupo {plan.max_barbers} · {Number(plan.price_cop).toLocaleString('es-CO')} COP
+                            {' · '}{components.uiMode === 'basic' ? 'Interfaz Básica' : 'Interfaz completa'}
+                            {group.role === 'independent' && (components.suppliesEnabled ? ' · Autogestión e insumos' : ' · Sin insumos por defecto')}
+                          </span>
+                          <button type="button" disabled={saasPlanSaving} onClick={() => handleDeleteSaasPlan(plan)} style={{ backgroundColor: '#7f1d1d', color: '#fecaca', border: 0, borderRadius: '4px', padding: '5px 8px', cursor: 'pointer' }}>Eliminar</button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </section>
           ))}
           {!saasPlansLoading && !saasPlans.length && <span style={{ color: '#94a3b8', fontSize: '11px' }}>No hay planes registrados.</span>}
         </div>
@@ -8093,15 +8732,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
 
               {editMembershipTargetId === t.id && editMembershipTargetKind === 'tenant' && (
                 <form onSubmit={event => guardarEdicionMembresia(event, t, 'tenant')} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', marginTop: '10px', borderTop: '1px solid #7c3aed', paddingTop: '10px' }}>
-                  <label style={{ color: '#cbd5e1', fontSize: '10px' }}>Plan SaaS<select aria-label={`Plan SaaS de ${t.nombreBarberia}`} value={editMembershipPlanId} onChange={event => {
-                    const plan = saasPlans.find(item => String(item.id) === event.target.value);
-                    setEditMembershipPlanId(event.target.value);
-                    setEditMembershipPlanName(plan?.name || '');
-                    if (plan) {
-                      setEditMembershipMaxBarbers(Number(plan.max_barbers) || 4);
-                      setEditMembershipPriceCop(Number(plan.price_cop) || 0);
-                    }
-                  }} style={{ display: 'block', width: '100%', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '7px', borderRadius: '5px' }}><option value="">Plan personalizado</option>{saasPlans.filter(plan => plan.target_role === 'barbershop').map(plan => <option key={plan.id} value={plan.id}>{plan.name}</option>)}</select></label>
+                  <label style={{ color: '#cbd5e1', fontSize: '10px' }}>Plan SaaS<select aria-label={`Plan SaaS de ${t.nombreBarberia}`} value={editMembershipPlanId} onChange={event => applySaasPlanToMembershipEditor('tenant', event.target.value)} style={{ display: 'block', width: '100%', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '7px', borderRadius: '5px' }}><option value="">Plan personalizado</option>{saasPlans.filter(plan => plan.target_role === 'barbershop').map(plan => <option key={plan.id} value={plan.id}>{plan.name}</option>)}</select></label>
                   <label style={{ color: '#cbd5e1', fontSize: '10px' }}>Barberos incluidos<input aria-label={`Cupo de ${t.nombreBarberia}`} type="number" min="1" value={editMembershipMaxBarbers} onChange={event => setEditMembershipMaxBarbers(event.target.value)} style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '7px', borderRadius: '5px' }} /></label>
                   <label style={{ color: '#cbd5e1', fontSize: '10px' }}>Precio acordado COP<input aria-label={`Precio de ${t.nombreBarberia}`} type="number" min="0" value={editMembershipPriceCop} onChange={event => setEditMembershipPriceCop(event.target.value)} style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '7px', borderRadius: '5px' }} /></label>
                   <label style={{ color: '#cbd5e1', fontSize: '10px', display: 'flex', alignItems: 'center', gap: '6px' }}><input type="checkbox" checked={editMembershipShowPlanInfo} onChange={event => setEditMembershipShowPlanInfo(event.target.checked)} /> Mostrar botón / opción de planes y membresía</label>
@@ -8156,6 +8787,15 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
 
               <section style={{ borderTop: '1px solid #1e293b', paddingTop: '8px' }}>
                 <h4 style={{ color: '#93c5fd', fontSize: '11px', margin: '0 0 4px' }}>Espacio de insumos · control exclusivo del desarrollador</h4>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#cbd5e1', fontSize: '10px', margin: '6px 0' }}>
+                  <input
+                    type="checkbox"
+                    aria-label={`Espacio de insumos de ${pi.nombreBarberia}`}
+                    checked={pi.independentSuppliesEnabled === true}
+                    onChange={event => handleSetIndependentSupplies(pi, event.target.checked)}
+                  />
+                  Mostrar espacio de autogestión / insumos (demo)
+                </label>
                 <p style={{ color: '#94a3b8', fontSize: '9px', margin: '0 0 7px' }}>
                   Estado: {getSelfManagementState(pi).enabled
                     ? getSelfManagementState(pi).blocked ? 'bloqueado' : getSelfManagementState(pi).hidden ? 'oculto' : 'activo'
@@ -8203,19 +8843,12 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
 
               {editMembershipTargetId === pi.id && editMembershipTargetKind === 'independent' && (
                 <form onSubmit={event => guardarEdicionMembresia(event, pi, 'independent')} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', marginTop: '10px', borderTop: '1px solid #7c3aed', paddingTop: '10px' }}>
-                  <label style={{ color: '#cbd5e1', fontSize: '10px' }}>Plan SaaS<select aria-label={`Plan SaaS de ${pi.nombreBarberia}`} value={editMembershipPlanId} onChange={event => {
-                    const plan = saasPlans.find(item => String(item.id) === event.target.value);
-                    setEditMembershipPlanId(event.target.value);
-                    setEditMembershipPlanName(plan?.name || '');
-                    if (plan) {
-                      setEditMembershipMaxBarbers(Number(plan.max_barbers) || 1);
-                      setEditMembershipPriceCop(Number(plan.price_cop) || 0);
-                    }
-                  }} style={{ display: 'block', width: '100%', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '7px', borderRadius: '5px' }}><option value="">Plan personalizado</option>{saasPlans.filter(plan => plan.target_role === 'independent').map(plan => <option key={plan.id} value={plan.id}>{plan.name}</option>)}</select></label>
+                  <label style={{ color: '#cbd5e1', fontSize: '10px' }}>Plan SaaS<select aria-label={`Plan SaaS de ${pi.nombreBarberia}`} value={editMembershipPlanId} onChange={event => applySaasPlanToMembershipEditor('independent', event.target.value)} style={{ display: 'block', width: '100%', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '7px', borderRadius: '5px' }}><option value="">Plan personalizado</option>{saasPlans.filter(plan => plan.target_role === 'independent').map(plan => <option key={plan.id} value={plan.id}>{plan.name}</option>)}</select></label>
                   <label style={{ color: '#cbd5e1', fontSize: '10px' }}>Barberos incluidos<input aria-label={`Cupo de ${pi.nombreBarberia}`} type="number" min="1" value={editMembershipMaxBarbers} onChange={event => setEditMembershipMaxBarbers(event.target.value)} style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '7px', borderRadius: '5px' }} /></label>
                   <label style={{ color: '#cbd5e1', fontSize: '10px' }}>Precio acordado COP<input aria-label={`Precio de ${pi.nombreBarberia}`} type="number" min="0" value={editMembershipPriceCop} onChange={event => setEditMembershipPriceCop(event.target.value)} style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '7px', borderRadius: '5px' }} /></label>
                   <label style={{ color: '#cbd5e1', fontSize: '10px', display: 'flex', alignItems: 'center', gap: '6px' }}><input type="checkbox" checked={editMembershipShowPlanInfo} onChange={event => setEditMembershipShowPlanInfo(event.target.checked)} /> Mostrar botón / opción de planes y membresía</label>
                   <label style={{ color: '#cbd5e1', fontSize: '10px' }}>Modo de Interfaz<select aria-label={`Modo de Interfaz de ${pi.nombreBarberia}`} value={editMembershipUiMode} onChange={event => setEditMembershipUiMode(event.target.value)} style={{ display: 'block', width: '100%', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '7px', borderRadius: '5px' }}><option value="full">Completo</option><option value="basic">Básico</option></select></label>
+                  <label style={{ color: '#cbd5e1', fontSize: '10px', display: 'flex', alignItems: 'center', gap: '6px' }}><input aria-label={`Espacio de insumos de ${pi.nombreBarberia}`} type="checkbox" checked={editMembershipIndependentSuppliesEnabled} onChange={event => setEditMembershipIndependentSuppliesEnabled(event.target.checked)} /> Habilitar espacio de autogestión / insumos (demo)</label>
                   <button type="submit" style={{ backgroundColor: '#059669', color: '#fff', border: 0, borderRadius: '5px', padding: '7px', fontWeight: 'bold' }}>Guardar membresía</button>
                   <button type="button" onClick={() => setEditMembershipTargetId(null)} style={{ backgroundColor: '#334155', color: '#fff', border: 0, borderRadius: '5px', padding: '7px' }}>Cancelar</button>
                 </form>
@@ -8240,6 +8873,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
           <label style={{ color: '#cbd5e1', fontSize: '11px' }}>Precio acordado COP<input aria-label="Precio independiente COP" type="number" min="0" value={newIndependentPriceCop} onChange={event => setNewIndependentPriceCop(event.target.value)} style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px' }} /></label>
           <label style={{ color: '#cbd5e1', fontSize: '11px', display: 'flex', alignItems: 'center', gap: '6px' }}><input type="checkbox" checked={newIndependentShowPlanInfo} onChange={event => setNewIndependentShowPlanInfo(event.target.checked)} /> Mostrar botón / opción de planes y membresía</label>
           <label style={{ color: '#cbd5e1', fontSize: '11px', display: 'flex', alignItems: 'center', gap: '6px' }}><input type="checkbox" checked={newIndependentShowChairRent} onChange={event => setNewIndependentShowChairRent(event.target.checked)} /> Habilitar pago de silla / puesto</label>
+          <label style={{ color: '#cbd5e1', fontSize: '11px', display: 'flex', alignItems: 'center', gap: '6px' }}><input type="checkbox" checked={newIndependentSuppliesEnabled} onChange={event => setNewIndependentSuppliesEnabled(event.target.checked)} /> Habilitar autogestión / insumos (demo)</label>
           <label style={{ color: '#cbd5e1', fontSize: '11px' }}>Modo de Interfaz<select aria-label="Modo de Interfaz para independiente nuevo" value={newIndependentUiMode} onChange={event => setNewIndependentUiMode(event.target.value)} style={{ display: 'block', width: '100%', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px' }}><option value="full">Completo</option><option value="basic">Básico</option></select></label>
           <button type="submit" style={{ backgroundColor: '#3b82f6', color: '#fff', fontWeight: 'bold', padding: '8px', borderRadius: '6px', border: 'none', cursor: 'pointer', fontSize: '11px', gridColumn: '1 / -1' }}>Crear Perfil Independiente Nuevo</button>
         </form>

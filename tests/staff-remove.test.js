@@ -58,6 +58,9 @@ beforeEach(() => {
     if (String(url).includes('/rest/v1/user_profiles?id=eq.barber-user-1')) {
       return { ok: true, status: 204, text: async () => '' };
     }
+    if (String(url).includes('/rest/v1/booking_entities?id=eq.barber-1')) {
+      return { ok: true, status: 204, text: async () => '' };
+    }
     throw new Error(`Unexpected mocked request: ${url}`);
   };
 });
@@ -83,7 +86,7 @@ const makeRequest = (body) => ({
   body
 });
 
-test('admin disables a barber account while preserving its booking history', async () => {
+test('admin disables a barber profile and entity while preserving its booking history', async () => {
   const response = makeResponse();
   await handler(makeRequest({ entityId: 'barber-1' }), response);
 
@@ -92,7 +95,12 @@ test('admin disables a barber account while preserving its booking history', asy
   const disableProfile = requests.find(request => request.url.includes('/rest/v1/user_profiles?id=eq.barber-user-1'));
   assert.equal(disableProfile.options.method, 'PATCH');
   assert.ok(JSON.parse(disableProfile.options.body).disabled_at);
-  assert.equal(requests.some(request => request.url.includes('/rest/v1/booking_entities?id=')), false);
+  const disableEntity = requests.find(request => request.url.includes('/rest/v1/booking_entities?id=eq.barber-1'));
+  assert.equal(disableEntity.options.method, 'PATCH');
+  const disabledEntity = JSON.parse(disableEntity.options.body);
+  assert.equal(disabledEntity.active, false);
+  assert.equal(disabledEntity.access_blocked, true);
+  assert.ok(disabledEntity.updated_at);
 });
 
 test('admin cannot disable a barber from another tenant', async () => {

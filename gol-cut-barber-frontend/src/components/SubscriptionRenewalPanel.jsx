@@ -17,7 +17,7 @@ export default function SubscriptionRenewalPanel({
   targetKind,
   developerConfig,
   onRedeem,
-  visible = true,
+  visible = false,
   subscriptionExpiresAt,
   currentTime = Date.now()
 }) {
