@@ -554,9 +554,7 @@ export const redeemActivationCode = async (
     throw new Error('El PIN no tiene una cantidad de días válida.');
   }
   const previousExpiry = account.subscription_expires_at || null;
-  const parsedExpiry = timestamp(previousExpiry);
-  const startAt = parsedExpiry !== null && parsedExpiry > currentTime ? parsedExpiry : currentTime;
-  const nextExpiry = new Date(startAt + days * DAY_MS).toISOString();
+  const nextExpiry = new Date(currentTime + days * DAY_MS).toISOString();
   const usedAt = new Date(currentTime).toISOString();
   const codeUpdate = (patch) => supabase
     .from('activation_codes')

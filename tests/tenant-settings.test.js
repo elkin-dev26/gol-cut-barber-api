@@ -241,8 +241,20 @@ test('independent profiles can save only their own logo map', async () => {
     independentServices: { 'shop-1': [{ id: 's1' }] },
     independentLogos: { 'shop-1': 'data:image/png;base64,logo' },
     independentSupplies: { 'shop-1': [{ id: 'supply-2' }] },
-    profilePhotos: { [profileId]: 'data:image/png;base64,photo' }
+    profilePhotos: { [profileId]: 'data:image/png;base64,photo' },
+    developerAccountVisible: false
   };
+  const response = makeResponse();
+  await handler(makeRequest('PATCH', { id: 'shop-1', settings }), response);
+
+  assert.equal(response.statusCode, 200);
+  const update = requests.find(request => request.url.includes('rpc/update_tenant_app_settings'));
+  assert.deepEqual(JSON.parse(update.options.body).settings_patch, settings);
+});
+
+test('independent profiles can persist the developer payment-account visibility preference', async () => {
+  callerRole = 'independent';
+  const settings = { developerAccountVisible: false };
   const response = makeResponse();
   await handler(makeRequest('PATCH', { id: 'shop-1', settings }), response);
 

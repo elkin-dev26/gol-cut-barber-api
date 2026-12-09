@@ -81,6 +81,14 @@ const validPayload = (overrides = {}) => ({
     priceCop: 50000,
     showPlanInfo: true,
     uiMode: 'full',
+    modules: {
+      quickTurn: true,
+      adminAsBarber: false,
+      dailyClosing: true,
+      localCash: false,
+      outOfHoursActivity: true,
+      barberQuickTurns: false
+    },
     saasPlanId: 'plan-superior',
     saasPlanName: 'Perfil Independiente Superior',
     independentSuppliesEnabled: true
@@ -97,11 +105,20 @@ test('creates an independent account with its selected membership and components
     request.url.endsWith('/rest/v1/tenants') && request.options.method === 'POST'
   ));
   const tenant = JSON.parse(tenantRequest.options.body);
+  assert.equal(tenant.quick_turn_enabled, true);
   assert.deepEqual(tenant.app_settings.saasMembership, {
     maxBarbers: 1,
     priceCop: 50000,
     showPlanInfo: true,
     uiMode: 'full',
+    modules: {
+      quickTurn: true,
+      adminAsBarber: false,
+      dailyClosing: true,
+      localCash: false,
+      outOfHoursActivity: true,
+      barberQuickTurns: false
+    },
     saasPlanId: 'plan-superior',
     saasPlanName: 'Perfil Independiente Superior',
     independentSuppliesEnabled: true
@@ -125,6 +142,21 @@ test('rejects independent-only components for an ADM membership before creating 
       saasPlanId: 'adm-basic',
       saasPlanName: 'ADM Básico',
       independentSuppliesEnabled: true
+    }
+  })), response);
+
+  assert.equal(response.statusCode, 400);
+  assert.equal(requests.some(request => (
+    request.url.endsWith('/rest/v1/tenants') && request.options.method === 'POST'
+  )), false);
+});
+
+test('rejects non-boolean SaaS module settings before creating the tenant', async () => {
+  const response = makeResponse();
+  await createTenant(makeRequest(validPayload({
+    membership: {
+      ...validPayload().membership,
+      modules: { quickTurn: 'true' }
     }
   })), response);
 

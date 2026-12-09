@@ -121,8 +121,7 @@ begin
     set
       expires_at = case
         when make_indefinite then null
-        else greatest(coalesce(expires_at, now()), now())
-          + make_interval(days => subscription_days)
+        else now() + make_interval(days => subscription_days)
       end,
       is_indefinite = make_indefinite
     where id = target_id
@@ -137,8 +136,7 @@ begin
   set
     expires_at = case
       when make_indefinite then null
-      else greatest(coalesce(expires_at, now()), now())
-        + make_interval(days => subscription_days)
+      else now() + make_interval(days => subscription_days)
     end,
     is_indefinite = make_indefinite,
     updated_at = now()

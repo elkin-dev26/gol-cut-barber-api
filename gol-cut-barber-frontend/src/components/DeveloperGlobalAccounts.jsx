@@ -126,7 +126,10 @@ export default function DeveloperGlobalAccounts({
   onToggleProductionShield,
   shieldSaving,
   shieldError,
-  saasPlans = []
+  saasPlans = [],
+  saasModuleOptions = [],
+  getPlanComponents,
+  getAccountModules
 }) {
   const [filter, setFilter] = useState('');
   const [filterType, setFilterType] = useState('all');
@@ -146,6 +149,15 @@ export default function DeveloperGlobalAccounts({
   const [supplyMonth, setSupplyMonth] = useState(() => monthKeyFor(currentTime));
   const [wholesaleUnitCost, setWholesaleUnitCost] = useState('');
   const [suggestedSalePrice, setSuggestedSalePrice] = useState('');
+  const getSelectedPlanComponents = account => {
+    const selectedPlanId = Object.prototype.hasOwnProperty.call(selectedSaasPlans, account.key)
+      ? selectedSaasPlans[account.key]
+      : account.source.saasPlanId || '';
+    const selectedPlan = saasPlans.find(item => String(item.id) === String(selectedPlanId));
+    return selectedPlan && getPlanComponents
+      ? getPlanComponents(selectedPlan, account.kind === 'tenant' ? 'barbershop' : 'independent')
+      : null;
+  };
 
   const accounts = useMemo(() => {
     const now = currentTime;
@@ -573,6 +585,7 @@ export default function DeveloperGlobalAccounts({
       ? selectedSaasPlans[account.key]
       : account.source.saasPlanId || '';
     const selectedSaasPlan = saasPlans.find(item => String(item.id) === String(selectedSaasPlanId));
+    const selectedComponents = getSelectedPlanComponents(account);
     if (plan.kind !== 'indefinite' && (!Number.isInteger(days) || days < 1 || days > 3650)) {
       window.alert('Ingresa una cantidad válida de días (1–3650).');
       return;
@@ -599,7 +612,14 @@ export default function DeveloperGlobalAccounts({
           saasPlanName: selectedSaasPlan?.name || account.source.membershipPlanName || '',
           maxBarbers: Number(membershipOverrides[account.key]?.maxBarbers ?? account.source.maxBarbers) || (account.kind === 'tenant' ? 4 : 1),
           priceCop: Number(membershipOverrides[account.key]?.priceCop ?? account.source.priceCop) || 0,
-          quickTurnEnabled: membership.quickTurnEnabled ?? (account.source.quick_turn_enabled === true)
+          modules: membership.modules
+            || account.source.modules
+            || selectedComponents?.modules
+            || (getAccountModules ? getAccountModules(account.source) : account.source.modules),
+          quickTurnEnabled: membership.quickTurnEnabled
+            ?? membership.modules?.quickTurn
+            ?? selectedComponents?.modules?.quickTurn
+            ?? (account.source.quick_turn_enabled === true)
         } : {})
       });
     } catch (error) {
@@ -767,13 +787,18 @@ export default function DeveloperGlobalAccounts({
                               const selected = saasPlans.find(item => String(item.id) === event.target.value);
                               setSelectedSaasPlans(current => ({ ...current, [account.key]: event.target.value }));
                               if (selected) {
+                                const modules = getPlanComponents
+                                  ? getPlanComponents(selected, account.kind === 'tenant' ? 'barbershop' : 'independent').modules
+                                  : {};
                                 setSelectedPlans(current => ({ ...current, [account.key]: { kind: 'preset', days: Number(selected.duration_days) } }));
                                 setMembershipOverrides(current => ({
                                   ...current,
                                   [account.key]: {
                                     ...current[account.key],
                                     maxBarbers: Number(selected.max_barbers),
-                                    priceCop: Number(selected.price_cop)
+                                    priceCop: Number(selected.price_cop),
+                                    modules,
+                                    quickTurnEnabled: modules.quickTurn
                                   }
                                 }));
                               }
@@ -801,6 +826,37 @@ export default function DeveloperGlobalAccounts({
                             onChange={event => setMembershipOverrides(current => ({ ...current, [account.key]: { ...current[account.key], priceCop: event.target.value } }))}
                             style={{ width: '100%', boxSizing: 'border-box', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '6px', borderRadius: '5px', fontSize: '10px' }}
                           />
+                          <fieldset aria-label={`Módulos de ${account.name}`} style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', margin: '5px 0 0', padding: '6px', border: '1px solid #475569', borderRadius: '5px', color: '#cbd5e1', fontSize: '9px' }}>
+                            <legend style={{ color: '#a5b4fc', padding: '0 3px' }}>Funciones del plan</legend>
+                            {saasModuleOptions.map(({ key, label }) => {
+                              const selectedModules = membershipOverrides[account.key]?.modules
+                                || account.source.modules
+                                || getSelectedPlanComponents(account)?.modules
+                                || (getAccountModules ? getAccountModules(account.source) : account.source.modules)
+                                || {};
+                              return (
+                                <label key={key} style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+                                  <input
+                                    type="checkbox"
+                                    aria-label={`${label} para ${account.name}`}
+                                    checked={selectedModules[key] === true}
+                                    onChange={event => {
+                                      const modules = { ...selectedModules, [key]: event.target.checked };
+                                      setMembershipOverrides(current => ({
+                                        ...current,
+                                        [account.key]: {
+                                          ...current[account.key],
+                                          modules,
+                                          ...(key === 'quickTurn' ? { quickTurnEnabled: event.target.checked } : {})
+                                        }
+                                      }));
+                                    }}
+                                  />
+                                  {label}
+                                </label>
+                              );
+                            })}
+                          </fieldset>
                         </>
                       )}
                       <button

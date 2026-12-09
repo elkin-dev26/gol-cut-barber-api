@@ -18,6 +18,7 @@ export default function SubscriptionRenewalPanel({
   developerConfig,
   onRedeem,
   visible = false,
+  showDeveloperAccount = true,
   subscriptionExpiresAt,
   currentTime = Date.now()
 }) {
@@ -125,19 +126,23 @@ export default function SubscriptionRenewalPanel({
       <div id="subscription-renewal-details" hidden={!expanded}>
         {expanded && (
           <>
-            {developerConfig?.payment_method_label && <p style={{ margin: '10px 0 8px', color: '#cbd5e1', fontSize: '11px' }}>Medio de pago: <strong>{developerConfig.payment_method_label}</strong></p>}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '6px' }}>
-              {paymentFields.map(field => (
-                <div key={field.label} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', border: '1px solid #334155', borderRadius: '5px', padding: '6px 8px', backgroundColor: '#020617' }}>
-                  <span style={{ color: '#cbd5e1', fontSize: '10px', overflowWrap: 'anywhere' }}>
-                    {field.label}: <strong style={{ color: '#f8fafc' }}>{field.value || 'No configurado'}</strong>
-                  </span>
-                  <button type="button" onClick={() => copyValue(field.label, field.value)} disabled={!field.value} style={{ backgroundColor: '#334155', color: '#fbbf24', border: 0, borderRadius: '4px', padding: '5px 7px', cursor: field.value ? 'pointer' : 'not-allowed', fontSize: '10px' }}>Copiar</button>
+            {showDeveloperAccount && (
+              <>
+                {developerConfig?.payment_method_label && <p style={{ margin: '10px 0 8px', color: '#cbd5e1', fontSize: '11px' }}>Medio de pago: <strong>{developerConfig.payment_method_label}</strong></p>}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: '6px' }}>
+                  {paymentFields.map(field => (
+                    <div key={field.label} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px', border: '1px solid #334155', borderRadius: '5px', padding: '6px 8px', backgroundColor: '#020617' }}>
+                      <span style={{ color: '#cbd5e1', fontSize: '10px', overflowWrap: 'anywhere' }}>
+                        {field.label}: <strong style={{ color: '#f8fafc' }}>{field.value || 'No configurado'}</strong>
+                      </span>
+                      <button type="button" onClick={() => copyValue(field.label, field.value)} disabled={!field.value} style={{ backgroundColor: '#334155', color: '#fbbf24', border: 0, borderRadius: '4px', padding: '5px 7px', cursor: field.value ? 'pointer' : 'not-allowed', fontSize: '10px' }}>Copiar</button>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
-            {developerConfig?.payment_link_url && (
-              <a href={developerConfig.payment_link_url} target="_blank" rel="noopener noreferrer" style={{ display: 'inline-block', marginTop: '7px', color: '#fbbf24', fontSize: '11px' }}>Abrir enlace de pago</a>
+                {developerConfig?.payment_link_url && (
+                  <a href={developerConfig.payment_link_url} target="_blank" rel="noopener noreferrer" style={{ display: 'inline-block', marginTop: '7px', color: '#fbbf24', fontSize: '11px' }}>Abrir enlace de pago</a>
+                )}
+              </>
             )}
             <form onSubmit={redeem} style={{ display: 'flex', gap: '7px', flexWrap: 'wrap', marginTop: '9px' }}>
               <input

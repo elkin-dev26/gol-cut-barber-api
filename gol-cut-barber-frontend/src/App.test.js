@@ -87,18 +87,22 @@ test('normaliza los booleanos del perfil sin serializar el estado de autogestió
   expect(typeof profileFields.barber_self_management).toBe('boolean');
 });
 
-test('aplica componentes SaaS de planes Básico y Superior por rol', () => {
-  expect(getSaasPlanComponents({ name: 'Perfil Independiente Básico' }, 'independent')).toEqual({
+test('aplica módulos SaaS por rol y conserva compatibilidad de planes Básico y Superior', () => {
+  const basic = getSaasPlanComponents({ name: 'Perfil Independiente Básico' }, 'independent');
+  expect(basic).toMatchObject({
     tier: 'basic',
     uiMode: 'basic',
     suppliesEnabled: false
   });
-  expect(getSaasPlanComponents({ name: 'Perfil Independiente Superior' }, 'independent')).toEqual({
+  expect(Object.values(basic.modules).every(enabled => enabled === false)).toBe(true);
+  const superior = getSaasPlanComponents({ name: 'Perfil Independiente Superior' }, 'independent');
+  expect(superior).toMatchObject({
     tier: 'superior',
     uiMode: 'full',
     suppliesEnabled: true
   });
-  expect(getSaasPlanComponents({ name: 'ADM Básico' }, 'barbershop')).toEqual({
+  expect(Object.values(superior.modules).every(enabled => enabled === true)).toBe(true);
+  expect(getSaasPlanComponents({ name: 'ADM Básico' }, 'barbershop')).toMatchObject({
     tier: 'basic',
     uiMode: 'basic',
     suppliesEnabled: false
@@ -108,16 +112,17 @@ test('aplica componentes SaaS de planes Básico y Superior por rol', () => {
 test('respeta los componentes guardados en cada plan sin perder el nivel del nombre', () => {
   expect(getSaasPlanComponents({
     name: 'Perfil Independiente Básico',
-    components: { fullInterface: true, suppliesEnabled: true }
-  }, 'independent')).toEqual({
+    components: { fullInterface: true, suppliesEnabled: true, modules: { quickTurn: false, dailyClosing: true } }
+  }, 'independent')).toMatchObject({
     tier: 'basic',
     uiMode: 'full',
-    suppliesEnabled: true
+    suppliesEnabled: true,
+    modules: { quickTurn: false, dailyClosing: true }
   });
   expect(getSaasPlanComponents({
     name: 'Perfil Independiente Superior',
     components: { fullInterface: false, suppliesEnabled: false }
-  }, 'independent')).toEqual({
+  }, 'independent')).toMatchObject({
     tier: 'superior',
     uiMode: 'basic',
     suppliesEnabled: false
@@ -135,14 +140,17 @@ test('el desarrollador puede seleccionar los módulos incluidos en un plan SaaS'
     target: { value: 'Perfil Independiente Superior' }
   });
 
-  const fullInterface = screen.getByRole('checkbox', { name: 'Interfaz completa del plan' });
+  const dailyClosing = screen.getByRole('checkbox', { name: 'Cierre y liquidación del día del plan' });
+  const localCash = screen.getByRole('checkbox', { name: 'Caja local del plan' });
   const supplies = screen.getByRole('checkbox', { name: 'Espacio de insumos del plan' });
-  expect(fullInterface).toBeChecked();
+  expect(dailyClosing).toBeChecked();
+  expect(localCash).toBeChecked();
   expect(supplies).toBeChecked();
 
-  fireEvent.click(fullInterface);
+  fireEvent.click(dailyClosing);
   fireEvent.click(supplies);
-  expect(fullInterface).not.toBeChecked();
+  expect(dailyClosing).not.toBeChecked();
+  expect(localCash).toBeChecked();
   expect(supplies).not.toBeChecked();
 });
 
@@ -468,10 +476,16 @@ test('renovar desde SuperAdmin conserva estado y guarda turno rápido por sede e
       saasMembership: expect.objectContaining({
         maxBarbers: 4,
         priceCop: 0,
-        uiMode: 'full'
+        uiMode: 'full',
+        modules: expect.objectContaining({ quickTurn: true })
       })
     })
   })));
+  const renewedShop = JSON.parse(localStorage.getItem('gol_cut_tenants'))
+    .find(tenant => tenant.id === 'shop-1');
+  const shopRemainingMs = new Date(renewedShop.expiresAt).getTime() - Date.now();
+  expect(shopRemainingMs).toBeGreaterThan(29 * 24 * 60 * 60 * 1000);
+  expect(shopRemainingMs).toBeLessThanOrEqual(30 * 24 * 60 * 60 * 1000);
 
   const independentRow = screen.getAllByRole('row', { name: /Perfil Solista/ })
     .find(row => within(row).queryByRole('button', { name: 'Aplicar / renovar' }));

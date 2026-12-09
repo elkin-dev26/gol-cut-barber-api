@@ -150,9 +150,9 @@ test('activation redemption is refused in safe mode without touching Supabase', 
   expect(supabase.from).not.toHaveBeenCalled();
 });
 
-test('activation redemption marks the PIN used, adds its exact duration and records audit', async () => {
+test('activation redemption resets the expiry from now, marks the PIN used and records audit', async () => {
   const accountRead = queryBuilder({
-    data: { id: 'shop-1', tenant_id: 'shop-1', subscription_expires_at: null },
+    data: { id: 'shop-1', tenant_id: 'shop-1', subscription_expires_at: '2026-02-01T00:00:00.000Z' },
     error: null
   });
   const codeRead = queryBuilder({
