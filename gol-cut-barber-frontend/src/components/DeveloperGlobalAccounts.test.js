@@ -65,6 +65,19 @@ test('developer accounts show monthly appointment counts and completed revenue',
   expect(barberRow).toHaveTextContent('Sede Central');
 });
 
+test('developer tariff analysis is collapsed and can be expanded', () => {
+  renderTable();
+
+  const summary = screen.getByText('Análisis por sede y sugerencia de tarifa');
+  const analysis = summary.closest('details');
+  expect(analysis).not.toHaveAttribute('open');
+
+  fireEvent.click(summary);
+
+  expect(analysis).toHaveAttribute('open');
+  expect(within(analysis).getByRole('table')).toBeInTheDocument();
+});
+
 test('developer can enable the self-management entitlement per site', async () => {
   const onToggleSelfManagementAccess = jest.fn().mockResolvedValue(undefined);
   renderTable({ onToggleSelfManagementAccess });

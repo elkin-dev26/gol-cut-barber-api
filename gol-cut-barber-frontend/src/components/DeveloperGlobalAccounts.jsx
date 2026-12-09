@@ -1205,8 +1205,8 @@ export default function DeveloperGlobalAccounts({
         </div>
       )}
     </section>
-    <section aria-label="Análisis por sede y sugerencia de tarifa" style={{ backgroundColor: '#0f172a', border: '1px solid #a16207', padding: '16px', borderRadius: '12px', marginTop: '12px' }}>
-      <h3 style={{ margin: '0 0 5px', color: '#fbbf24', fontSize: '14px' }}>Análisis por sede y sugerencia de tarifa</h3>
+    <details aria-label="Análisis por sede y sugerencia de tarifa" style={{ backgroundColor: '#0f172a', border: '1px solid #a16207', padding: '16px', borderRadius: '12px', marginTop: '12px' }}>
+      <summary style={{ margin: '0 0 5px', color: '#fbbf24', fontSize: '14px', fontWeight: 'bold', cursor: 'pointer' }}>Análisis por sede y sugerencia de tarifa</summary>
       <p style={{ margin: '0 0 10px', color: '#94a3b8', fontSize: '10px' }}>
         Ingresos operativos calculados con citas completadas. La sugerencia considera alta facturación si el mes supera 20× la tarifa o la semana supera 5×.
       </p>
@@ -1279,7 +1279,7 @@ export default function DeveloperGlobalAccounts({
           <strong>{currencyFormatter.format(projectedAnnualSubscriptionRevenue)} / año</strong>
         </span>
       </div>
-    </section>
+    </details>
     {selectedAccount && (
       <AccountInspectionPanel
         account={selectedAccount}

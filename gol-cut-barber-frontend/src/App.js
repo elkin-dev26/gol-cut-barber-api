@@ -95,11 +95,31 @@ export const getSaasPlanComponents = (plan, role) => {
     : /\bbasico\b|\bbasic\b/.test(normalizedName)
       ? 'basic'
       : null;
+  const configuredComponents = plan?.components
+    && typeof plan.components === 'object'
+    && !Array.isArray(plan.components)
+    ? plan.components
+    : {};
+  const uiMode = typeof configuredComponents.fullInterface === 'boolean'
+    ? (configuredComponents.fullInterface ? 'full' : 'basic')
+    : tier === 'basic' ? 'basic' : tier === 'superior' ? 'full' : null;
+  const suppliesEnabled = role === 'independent'
+    && (typeof configuredComponents.suppliesEnabled === 'boolean'
+      ? configuredComponents.suppliesEnabled
+      : tier === 'superior');
 
   return {
     tier,
-    uiMode: tier === 'basic' ? 'basic' : tier === 'superior' ? 'full' : null,
-    suppliesEnabled: role === 'independent' && tier === 'superior'
+    uiMode,
+    suppliesEnabled
+  };
+};
+
+const defaultSaasPlanComponents = (name, role) => {
+  const defaults = getSaasPlanComponents({ name }, role);
+  return {
+    fullInterface: defaults.uiMode !== 'basic',
+    suppliesEnabled: defaults.suppliesEnabled
   };
 };
 
@@ -2163,7 +2183,6 @@ export default function App() {
             independentWarningUntil={independentWarningUntil}
             currentTime={currentTime}
             onSaveProfileFields={persistUserProfileFields}
-            onSaveProfilePhoto={saveProfilePhoto}
             incentivos={incentivos}
             activeRole={activeRole}
             isDeveloperView={isDeveloperView}
@@ -2445,7 +2464,7 @@ function LogoUploader({ nombre, logo, onChange }) {
   );
 }
 
-function ProfilePhotoUploader({ nombre, photo, onChange }) {
+function ProfilePhotoUploader({ nombre, photo, onChange, editable = false }) {
   const handleFileChange = async (event) => {
     const file = event.target.files?.[0];
     if (!file) return;
@@ -2473,14 +2492,18 @@ function ProfilePhotoUploader({ nombre, photo, onChange }) {
       ) : (
         <div aria-label={`Espacio para foto de perfil de ${nombre}`} style={{ width: '56px', height: '56px', display: 'grid', placeItems: 'center', border: '1px dashed #64748b', borderRadius: '50%', color: '#94a3b8', fontSize: '9px', textAlign: 'center' }}>Foto</div>
       )}
-      <div>
-        <label style={{ color: '#fbbf24', fontSize: '10px', cursor: 'pointer' }}>
-          {photo ? 'Cambiar foto de perfil' : 'Cargar foto de perfil'}
-          <input type="file" accept="image/*" aria-label={`Cargar foto de perfil de ${nombre}`} onChange={handleFileChange} style={{ display: 'block', marginTop: '4px', maxWidth: '190px', fontSize: '10px' }} />
-        </label>
-        {photo && <button type="button" onClick={handleRemove} style={{ marginTop: '4px', width: 'fit-content', padding: '4px 8px', backgroundColor: '#334155', color: '#fda4af', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '10px' }}>Quitar foto</button>}
-        <span style={{ display: 'block', color: '#64748b', fontSize: '9px' }}>La imagen se optimiza automáticamente (máx. 512 × 512 y 120 KB).</span>
-      </div>
+      {editable ? (
+        <div>
+          <label style={{ color: '#fbbf24', fontSize: '10px', cursor: 'pointer' }}>
+            {photo ? 'Cambiar foto de perfil' : 'Cargar foto de perfil'}
+            <input type="file" accept="image/*" aria-label={`Cargar foto de perfil de ${nombre}`} onChange={handleFileChange} style={{ display: 'block', marginTop: '4px', maxWidth: '190px', fontSize: '10px' }} />
+          </label>
+          {photo && <button type="button" onClick={handleRemove} style={{ marginTop: '4px', width: 'fit-content', padding: '4px 8px', backgroundColor: '#334155', color: '#fda4af', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '10px' }}>Quitar foto</button>}
+          <span style={{ display: 'block', color: '#64748b', fontSize: '9px' }}>La imagen se optimiza automáticamente (máx. 512 × 512 y 120 KB).</span>
+        </div>
+      ) : (
+        <span style={{ color: '#64748b', fontSize: '9px' }}>Solo el administrador puede modificar la foto de perfil.</span>
+      )}
     </div>
   );
 }
@@ -3139,7 +3162,7 @@ function VistaCliente({ barberos, tenants, perfilesIndependientes, servicios, ci
   );
 }
 
-function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onEliminarCita, servicios, onCerrarSesion, devConfig, platformDeveloperConfig, onRedeemSubscription, renewalTarget, licenciaVencida, outOfHoursPaused = false, independentWarningUntil, currentTime = Date.now(), onSaveProfileFields, onSaveProfilePhoto, incentivos, activeRole, tenantPrincipal, tenants, isDeveloperView, uiMode = 'full', onAppointmentReceived }) {
+function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onEliminarCita, servicios, onCerrarSesion, devConfig, platformDeveloperConfig, onRedeemSubscription, renewalTarget, licenciaVencida, outOfHoursPaused = false, independentWarningUntil, currentTime = Date.now(), onSaveProfileFields, incentivos, activeRole, tenantPrincipal, tenants, isDeveloperView, uiMode = 'full', onAppointmentReceived }) {
   const [servicioRapido, setServicioRapido] = useState(servicios[0]?.nombre || '');
   const [precioRapido, setPrecioRapido] = useState(servicios[0]?.precio || 25000);
   const [metodoPagoSeleccionado, setMetodoPagoSeleccionado] = useState('efectivo');
@@ -3441,7 +3464,7 @@ function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onE
           <ProfilePhotoUploader
             nombre={barberoActual?.nombre || 'barbero'}
             photo={barberoActual?.profilePhoto || ''}
-            onChange={photo => onSaveProfilePhoto(barberoActual, photo)}
+            editable={false}
           />
         </div>
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -4034,6 +4057,7 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
             nombre={perfilIndependiente.propietario || perfilIndependiente.nombreBarberia}
             photo={perfilIndependiente.profilePhoto || ''}
             onChange={photo => onSaveProfilePhoto(perfilIndependiente, photo)}
+            editable
           />
           <LogoUploader
             nombre={perfilIndependiente.nombreBarberia}
@@ -5226,7 +5250,8 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
           <ProfilePhotoUploader
             nombre={tenantActivo?.dueno || tenantActivo?.nombreBarberia || 'administrador'}
             photo={profilePhoto}
-            onChange={photo => onSaveProfilePhoto(tenantActivo, photo)}
+            onChange={usuario?.role === 'admin' ? photo => onSaveProfilePhoto(tenantActivo, photo) : undefined}
+            editable={usuario?.role === 'admin'}
           />
           {!isBasicMode && <LogoUploader nombre={tenantActivo?.nombreBarberia || 'la barbería'} logo={logo} onChange={onLogoChange} />}
         </div>
@@ -5908,6 +5933,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
   const [saasPlansLoading, setSaasPlansLoading] = useState(supabaseConfigured);
   const [saasPlansError, setSaasPlansError] = useState('');
   const [saasPlanSaving, setSaasPlanSaving] = useState(false);
+  const [editingSaasPlanId, setEditingSaasPlanId] = useState(null);
   const [platformNotices, setPlatformNotices] = useState([]);
   const [platformNoticesError, setPlatformNoticesError] = useState('');
   const [platformNoticeSaving, setPlatformNoticeSaving] = useState(false);
@@ -5941,8 +5967,11 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     target_role: 'barbershop',
     duration_days: 30,
     max_barbers: 4,
-    price_cop: 0
+    price_cop: 0,
+    components: null
   });
+  const saasPlanComponentsForForm = newSaasPlan.components
+    || defaultSaasPlanComponents(newSaasPlan.name, newSaasPlan.target_role);
   const platformSettingsRequest = useRef(0);
   const tenantsDeBarberia = tenants.filter(tenant => tenant.entityType !== 'independent');
   const developerSettingsProfileId = usuarioAutenticado?.id
@@ -6137,7 +6166,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     let active = true;
     supabase
       .from('saas_plans')
-      .select('id,name,target_role,duration_days,max_barbers,price_cop')
+      .select('id,name,target_role,duration_days,max_barbers,price_cop,components')
       .order('name')
       .then(({ data, error }) => {
         if (error) throw error;
@@ -6448,7 +6477,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       setNewIndependentPriceCop(Number(plan.price_cop) || 0);
       if (components.uiMode) setNewIndependentUiMode(components.uiMode);
       setNewIndependentShowPlanInfo(true);
-      if (components.tier) setNewIndependentSuppliesEnabled(components.suppliesEnabled);
+      setNewIndependentSuppliesEnabled(components.suppliesEnabled);
     }
   };
 
@@ -6548,7 +6577,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     setEditMembershipPriceCop(Number(plan.price_cop) || 0);
     if (components.uiMode) setEditMembershipUiMode(components.uiMode);
     setEditMembershipShowPlanInfo(true);
-    if (kind === 'independent' && components.tier) {
+    if (kind === 'independent') {
       setEditMembershipIndependentSuppliesEnabled(components.suppliesEnabled);
     }
   };
@@ -6820,26 +6849,70 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       return;
     }
     setSaasPlanSaving(true);
+    setSaasPlansError('');
     try {
-      const { data, error } = await supabase
-        .from('saas_plans')
-        .insert({
-          name: newSaasPlan.name.trim(),
-          target_role: newSaasPlan.target_role,
-          duration_days: durationDays,
-          max_barbers: maxBarbers,
-          price_cop: priceCop
-        })
-        .select('id,name,target_role,duration_days,max_barbers,price_cop')
+      const planValues = {
+        name: newSaasPlan.name.trim(),
+        target_role: newSaasPlan.target_role,
+        duration_days: durationDays,
+        max_barbers: maxBarbers,
+        price_cop: priceCop,
+        components: saasPlanComponentsForForm
+      };
+      const planQuery = editingSaasPlanId
+        ? supabase.from('saas_plans').update(planValues).eq('id', editingSaasPlanId)
+        : supabase.from('saas_plans').insert(planValues);
+      const { data, error } = await planQuery
+        .select('id,name,target_role,duration_days,max_barbers,price_cop,components')
         .single();
       if (error) throw error;
-      setSaasPlans(current => [...current, data].sort((a, b) => a.name.localeCompare(b.name, 'es')));
-      setNewSaasPlan(current => ({ ...current, name: '' }));
+      setSaasPlans(current => [
+        ...current.filter(plan => String(plan.id) !== String(data.id)),
+        data
+      ].sort((a, b) => a.name.localeCompare(b.name, 'es')));
+      setEditingSaasPlanId(null);
+      setNewSaasPlan({
+        name: '',
+        target_role: 'barbershop',
+        duration_days: 30,
+        max_barbers: 4,
+        price_cop: 0,
+        components: null
+      });
     } catch (error) {
       setSaasPlansError(error.message || 'No se pudo guardar el plan SaaS.');
     } finally {
       setSaasPlanSaving(false);
     }
+  };
+
+  const handleEditSaasPlan = plan => {
+    const components = getSaasPlanComponents(plan, plan.target_role);
+    setEditingSaasPlanId(plan.id);
+    setNewSaasPlan({
+      name: plan.name,
+      target_role: plan.target_role,
+      duration_days: plan.duration_days,
+      max_barbers: plan.max_barbers,
+      price_cop: plan.price_cop,
+      components: {
+        fullInterface: components.uiMode !== 'basic',
+        suppliesEnabled: components.suppliesEnabled
+      }
+    });
+    setSaasPlansError('');
+  };
+
+  const handleCancelSaasPlanEdit = () => {
+    setEditingSaasPlanId(null);
+    setNewSaasPlan({
+      name: '',
+      target_role: 'barbershop',
+      duration_days: 30,
+      max_barbers: 4,
+      price_cop: 0,
+      components: null
+    });
   };
 
   const handleDeleteSaasPlan = async (plan) => {
@@ -6849,6 +6922,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       const { error } = await supabase.from('saas_plans').delete().eq('id', plan.id);
       if (error) throw error;
       setSaasPlans(current => current.filter(item => item.id !== plan.id));
+      if (String(editingSaasPlanId) === String(plan.id)) handleCancelSaasPlanEdit();
     } catch (error) {
       setSaasPlansError(error.message || 'No se pudo eliminar el plan SaaS.');
     } finally {
@@ -8579,7 +8653,49 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
           <input aria-label="Duración en días" type="number" min="1" max="3650" value={newSaasPlan.duration_days} onChange={event => setNewSaasPlan(current => ({ ...current, duration_days: event.target.value }))} required placeholder="Duración (días)" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
           <input aria-label="Cupo máximo de barberos del plan" type="number" min="1" value={newSaasPlan.max_barbers} onChange={event => setNewSaasPlan(current => ({ ...current, max_barbers: event.target.value }))} required placeholder="Cupo barberos" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
           <input aria-label="Precio del plan en COP" type="number" min="0" value={newSaasPlan.price_cop} onChange={event => setNewSaasPlan(current => ({ ...current, price_cop: event.target.value }))} required placeholder="Precio COP" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
-          <button type="submit" disabled={!supabaseConfigured || saasPlanSaving} style={{ backgroundColor: '#7c3aed', color: '#fff', fontWeight: 'bold', padding: '8px', borderRadius: '6px', border: 'none', cursor: saasPlanSaving ? 'wait' : 'pointer', fontSize: '11px' }}>{saasPlanSaving ? 'Guardando…' : 'Crear plan SaaS'}</button>
+          <fieldset aria-label="Componentes del plan SaaS" style={{ gridColumn: '1 / -1', display: 'flex', flexWrap: 'wrap', gap: '10px', margin: 0, padding: '10px', border: '1px solid #475569', borderRadius: '6px', color: '#cbd5e1', fontSize: '11px' }}>
+            <legend style={{ color: '#c4b5fd', padding: '0 4px' }}>Componentes incluidos</legend>
+            <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <input
+                type="checkbox"
+                aria-label="Interfaz completa del plan"
+                checked={saasPlanComponentsForForm.fullInterface}
+                onChange={event => setNewSaasPlan(current => ({
+                  ...current,
+                  components: {
+                    ...saasPlanComponentsForForm,
+                    fullInterface: event.target.checked
+                  }
+                }))}
+              />
+              Interfaz completa (desmarcar = interfaz básica)
+            </label>
+            {newSaasPlan.target_role === 'independent' && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <input
+                  type="checkbox"
+                  aria-label="Espacio de insumos del plan"
+                  checked={saasPlanComponentsForForm.suppliesEnabled}
+                  onChange={event => setNewSaasPlan(current => ({
+                    ...current,
+                    components: {
+                      ...saasPlanComponentsForForm,
+                      suppliesEnabled: event.target.checked
+                    }
+                  }))}
+                />
+                Espacio de insumos
+              </label>
+            )}
+          </fieldset>
+          <button type="submit" disabled={!supabaseConfigured || saasPlanSaving} style={{ backgroundColor: '#7c3aed', color: '#fff', fontWeight: 'bold', padding: '8px', borderRadius: '6px', border: 'none', cursor: saasPlanSaving ? 'wait' : 'pointer', fontSize: '11px' }}>
+            {saasPlanSaving ? 'Guardando…' : editingSaasPlanId ? 'Guardar cambios del plan' : 'Crear plan SaaS'}
+          </button>
+          {editingSaasPlanId && (
+            <button type="button" onClick={handleCancelSaasPlanEdit} disabled={saasPlanSaving} style={{ backgroundColor: '#334155', color: '#fff', padding: '8px', borderRadius: '6px', border: 'none', cursor: 'pointer', fontSize: '11px' }}>
+              Cancelar edición
+            </button>
+          )}
         </form>
         {!supabaseConfigured && <p style={{ color: '#fbbf24', fontSize: '11px' }}>Conecta Supabase para administrar el catálogo privado.</p>}
         {saasPlansLoading && <p style={{ color: '#94a3b8', fontSize: '11px' }}>Cargando planes…</p>}
@@ -8605,12 +8721,19 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
                       const components = getSaasPlanComponents(plan, group.role);
                       return (
                         <div key={plan.id} style={{ display: 'flex', justifyContent: 'space-between', gap: '8px', alignItems: 'center', backgroundColor: '#020617', border: '1px solid #334155', borderRadius: '6px', padding: '8px', color: '#cbd5e1', fontSize: '11px' }}>
-                          <span>
+                          <div>
                             {plan.name} · {plan.duration_days} días · cupo {plan.max_barbers} · {Number(plan.price_cop).toLocaleString('es-CO')} COP
-                            {' · '}{components.uiMode === 'basic' ? 'Interfaz Básica' : 'Interfaz completa'}
-                            {group.role === 'independent' && (components.suppliesEnabled ? ' · Autogestión e insumos' : ' · Sin insumos por defecto')}
-                          </span>
-                          <button type="button" disabled={saasPlanSaving} onClick={() => handleDeleteSaasPlan(plan)} style={{ backgroundColor: '#7f1d1d', color: '#fecaca', border: 0, borderRadius: '4px', padding: '5px 8px', cursor: 'pointer' }}>Eliminar</button>
+                            <span style={{ display: 'block', marginTop: '4px', color: '#a5b4fc', fontSize: '10px' }}>
+                              Componentes: {components.uiMode === 'basic'
+                                ? 'Interfaz básica'
+                                : components.uiMode === 'full' ? 'Interfaz completa' : 'Interfaz sin definir'}
+                              {group.role === 'independent' && (components.suppliesEnabled ? ' · Espacio de insumos' : ' · Sin espacio de insumos')}
+                            </span>
+                          </div>
+                          <div style={{ display: 'flex', gap: '6px', flexShrink: 0 }}>
+                            <button type="button" aria-label={`Editar plan ${plan.name}`} disabled={saasPlanSaving} onClick={() => handleEditSaasPlan(plan)} style={{ backgroundColor: '#1d4ed8', color: '#dbeafe', border: 0, borderRadius: '4px', padding: '5px 8px', cursor: 'pointer' }}>Editar</button>
+                            <button type="button" disabled={saasPlanSaving} onClick={() => handleDeleteSaasPlan(plan)} style={{ backgroundColor: '#7f1d1d', color: '#fecaca', border: 0, borderRadius: '4px', padding: '5px 8px', cursor: 'pointer' }}>Eliminar</button>
+                          </div>
                         </div>
                       );
                     })}

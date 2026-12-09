@@ -18,6 +18,20 @@ create table if not exists public.platform_settings (
   updated_at timestamptz not null default now()
 );
 
+create table if not exists public.saas_plans (
+  id uuid primary key default gen_random_uuid(),
+  name text not null,
+  target_role text not null check (target_role in ('barbershop', 'independent')),
+  duration_days integer not null check (duration_days > 0),
+  max_barbers integer not null check (max_barbers > 0),
+  price_cop numeric(12, 2) not null default 0 check (price_cop >= 0),
+  components jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+
+alter table public.saas_plans
+  add column if not exists components jsonb not null default '{}'::jsonb;
+
 insert into public.platform_settings (id)
 values ('global')
 on conflict (id) do nothing;
@@ -285,6 +299,14 @@ alter table public.user_profiles enable row level security;
 alter table public.booking_entities enable row level security;
 alter table public.appointments enable row level security;
 alter table public.booking_rate_limits enable row level security;
+alter table public.saas_plans enable row level security;
+grant select, insert, update, delete on public.saas_plans to authenticated;
+
+drop policy if exists "Developers manage SaaS plans" on public.saas_plans;
+create policy "Developers manage SaaS plans"
+  on public.saas_plans for all to authenticated
+  using (public.current_staff_role() = 'developer')
+  with check (public.current_staff_role() = 'developer');
 
 drop policy if exists "Public can read active tenants" on public.tenants;
 create policy "Public can read active tenants"
