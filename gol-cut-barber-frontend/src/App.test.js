@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import App, { getSaasPlanComponents, normalizeUserProfileFields } from './App';
+import App, { getSaasPlanComponents, normalizeSaasModules, normalizeUserProfileFields, shouldShowDeveloperAccount } from './App';
 
 const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
 
@@ -55,14 +55,15 @@ test('aplica módulos SaaS por rol y conserva compatibilidad de planes Básico y
     uiMode: 'basic',
     suppliesEnabled: false
   });
-  expect(Object.values(basic.modules).every(enabled => enabled === false)).toBe(true);
+  expect(Object.values(basic.modules).every(state => state === 'hidden')).toBe(true);
   const superior = getSaasPlanComponents({ name: 'Perfil Independiente Superior' }, 'independent');
   expect(superior).toMatchObject({
     tier: 'superior',
     uiMode: 'full',
     suppliesEnabled: true
   });
-  expect(Object.values(superior.modules).every(enabled => enabled === true)).toBe(true);
+  expect(superior.modules.quickTurn).toBe('active');
+  expect(superior.modules.incomeConsolidation).toBe('hidden');
   expect(getSaasPlanComponents({ name: 'ADM Básico' }, 'barbershop')).toMatchObject({
     tier: 'basic',
     uiMode: 'basic',
@@ -78,7 +79,7 @@ test('respeta los componentes guardados en cada plan sin perder el nivel del nom
     tier: 'basic',
     uiMode: 'full',
     suppliesEnabled: true,
-    modules: { quickTurn: false, dailyClosing: true }
+    modules: { quickTurn: 'hidden', dailyClosing: 'active', incomeConsolidation: 'hidden' }
   });
   expect(getSaasPlanComponents({
     name: 'Perfil Independiente Superior',
@@ -88,6 +89,41 @@ test('respeta los componentes guardados en cada plan sin perder el nivel del nom
     uiMode: 'basic',
     suppliesEnabled: false
   });
+});
+
+test('normaliza estados antiguos y conserva estados guardados; los módulos nuevos ausentes quedan ocultos', () => {
+  expect(normalizeSaasModules({
+    quickTurn: true,
+    adminAsBarber: false,
+    dailyClosing: 'locked',
+    incomeConsolidation: 'active',
+    shareBookingLink: null
+  })).toMatchObject({
+    quickTurn: 'active',
+    adminAsBarber: 'hidden',
+    dailyClosing: 'locked',
+    incomeConsolidation: 'active',
+    shareBookingLink: 'hidden'
+  });
+  expect(normalizeSaasModules(null, true).incomeConsolidation).toBe('hidden');
+  expect(normalizeSaasModules(null, true).quickTurn).toBe('active');
+});
+
+test('muestra la cuenta del desarrollador por decisión manual o dentro de los dos días de vencimiento', () => {
+  const now = new Date('2026-12-01T12:00:00.000Z').getTime();
+  expect(shouldShowDeveloperAccount({
+    expiresAt: new Date(now + 2 * 24 * 60 * 60 * 1000).toISOString()
+  }, now)).toBe(true);
+  expect(shouldShowDeveloperAccount({
+    expiresAt: new Date(now + 3 * 24 * 60 * 60 * 1000).toISOString()
+  }, now)).toBe(false);
+  expect(shouldShowDeveloperAccount({
+    expiresAt: new Date(now - 1).toISOString()
+  }, now)).toBe(false);
+  expect(shouldShowDeveloperAccount({
+    app_settings: { developerAccountVisible: true },
+    isIndefinite: true
+  }, now)).toBe(true);
 });
 
 test('el desarrollador puede seleccionar los módulos incluidos en un plan SaaS', () => {
@@ -101,18 +137,82 @@ test('el desarrollador puede seleccionar los módulos incluidos en un plan SaaS'
     target: { value: 'Perfil Independiente Superior' }
   });
 
-  const dailyClosing = screen.getByRole('checkbox', { name: 'Cierre y liquidación del día del plan' });
-  const localCash = screen.getByRole('checkbox', { name: 'Caja local del plan' });
+  const previousMonth = screen.getByRole('combobox', { name: 'Estado de Consolidado del mes anterior del plan' });
+  const shareBookingLink = screen.getByRole('combobox', { name: 'Estado de Compartir enlace por WhatsApp o Instagram del plan' });
   const supplies = screen.getByRole('checkbox', { name: 'Espacio de insumos del plan' });
-  expect(dailyClosing).toBeChecked();
-  expect(localCash).toBeChecked();
+  expect(previousMonth).toHaveValue('hidden');
+  expect(shareBookingLink).toHaveValue('hidden');
   expect(supplies).toBeChecked();
 
-  fireEvent.click(dailyClosing);
+  fireEvent.change(previousMonth, { target: { value: 'locked' } });
+  fireEvent.change(shareBookingLink, { target: { value: 'active' } });
   fireEvent.click(supplies);
-  expect(dailyClosing).not.toBeChecked();
-  expect(localCash).toBeChecked();
+  expect(previousMonth).toHaveValue('locked');
+  expect(shareBookingLink).toHaveValue('active');
   expect(supplies).not.toBeChecked();
+
+  fireEvent.change(screen.getByLabelText('Rol objetivo del plan'), {
+    target: { value: 'barbershop' }
+  });
+  expect(screen.getByRole('combobox', {
+    name: 'Estado de Incentivos para barberos y sillas del plan'
+  })).toHaveValue('hidden');
+  expect(screen.getByRole('combobox', {
+    name: 'Estado de Motiladas para administrador del plan'
+  })).toHaveValue('active');
+  expect(screen.queryByRole('combobox', {
+    name: 'Estado de Ver mis ingresos del plan'
+  })).not.toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText('Nombre del plan SaaS'), {
+    target: { value: 'ADM Básico' }
+  });
+  expect(screen.getByRole('combobox', {
+    name: 'Estado de Incentivos para barberos y sillas del plan'
+  })).toHaveValue('hidden');
+  expect(screen.getByRole('region', { name: 'Perfil Básico del plan' }))
+    .toHaveTextContent('crear barberos y administrar sillas');
+});
+
+test('crea sedes y perfiles independientes con estados modulares por defecto y configurados', async () => {
+  render(<App />);
+  iniciarSesion('elkin-dev26', 'elkin2026');
+
+  fireEvent.change(screen.getByLabelText('Estado de Incentivos para barberos y sillas para sede nueva'), {
+    target: { value: 'locked' }
+  });
+  fireEvent.change(screen.getByPlaceholderText('Nombre de la barbería...'), { target: { value: 'Sede TriEstado' } });
+  fireEvent.change(screen.getByPlaceholderText('Propietario / Admin...'), { target: { value: 'Admin TriEstado' } });
+  fireEvent.change(screen.getByPlaceholderText('Usuario login admin'), { target: { value: 'admintriestado' } });
+  fireEvent.change(screen.getByPlaceholderText('Contraseña admin'), { target: { value: 'securepass' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Registrar Barbería SaaS' }));
+
+  await waitFor(() => {
+    const newTenant = JSON.parse(localStorage.getItem('gol_cut_tenants'))
+      .find(tenant => tenant.nombreBarberia === 'Sede TriEstado');
+    expect(newTenant.modules).toMatchObject({
+      barberIncentives: 'locked',
+      inventory: 'hidden'
+    });
+  });
+
+  fireEvent.change(screen.getByLabelText('Estado de Compartir enlace por WhatsApp o Instagram para perfil independiente nuevo'), {
+    target: { value: 'active' }
+  });
+  fireEvent.change(screen.getByPlaceholderText('Nombre de barbería...'), { target: { value: 'Perfil TriEstado' } });
+  fireEvent.change(screen.getByPlaceholderText('Nombre propietario...'), { target: { value: 'Propietario TriEstado' } });
+  fireEvent.change(screen.getByPlaceholderText('Usuario login'), { target: { value: 'perfiltriestado' } });
+  fireEvent.change(screen.getByPlaceholderText('Contraseña'), { target: { value: 'securepass' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Crear Perfil Independiente Nuevo' }));
+
+  await waitFor(() => {
+    const newProfile = JSON.parse(localStorage.getItem('gol_cut_perfiles_independientes'))
+      .find(profile => profile.nombreBarberia === 'Perfil TriEstado');
+    expect(newProfile.modules).toMatchObject({
+      shareBookingLink: 'active',
+      incomeConsolidation: 'hidden'
+    });
+  });
 });
 
 test('el canje de PIN muestra solo barberías ADM y perfiles independientes', () => {
@@ -270,7 +370,8 @@ test('pausar la agenda de una sede no afecta a las demás', () => {
       estadoLicencia: 'Activa',
       diasRestantes: 30,
       usernameAdmin: 'admin',
-      passwordAdmin: 'admin123'
+      passwordAdmin: 'admin123',
+      modules: { scheduleSettings: 'active' }
     },
     {
       id: 't2',
@@ -278,7 +379,8 @@ test('pausar la agenda de una sede no afecta a las demás', () => {
       estadoLicencia: 'Activa',
       diasRestantes: 30,
       usernameAdmin: 'mijares',
-      passwordAdmin: 'mijares2026'
+      passwordAdmin: 'mijares2026',
+      modules: { scheduleSettings: 'hidden' }
     }
   ]));
 
@@ -302,6 +404,15 @@ test('pausar la agenda de una sede no afecta a las demás', () => {
 });
 
 test('guarda y recupera cambios del catálogo al volver a iniciar sesión', () => {
+  localStorage.setItem('gol_cut_tenants', JSON.stringify([{
+    id: 'shop-1',
+    nombreBarberia: 'Gol Cut Barber - Sede Principal',
+    estadoLicencia: 'Activa',
+    diasRestantes: 30,
+    usernameAdmin: 'admin',
+    passwordAdmin: 'admin123',
+    modules: { servicePricing: 'active' }
+  }]));
   const firstRender = render(<App />);
   iniciarSesion('admin', 'admin123');
   fireEvent.click(screen.getByRole('button', { name: 'Servicios & Precios' }));
@@ -362,7 +473,8 @@ test('el desarrollador puede abrir la sede específica seleccionada para reparar
       estadoLicencia: 'Activa',
       diasRestantes: 30,
       usernameAdmin: 'admin',
-      passwordAdmin: 'admin123'
+      passwordAdmin: 'admin123',
+      modules: { scheduleSettings: 'hidden' }
     },
     {
       id: 't2',
@@ -370,7 +482,8 @@ test('el desarrollador puede abrir la sede específica seleccionada para reparar
       estadoLicencia: 'Activa',
       diasRestantes: 30,
       usernameAdmin: 'mijares',
-      passwordAdmin: 'mijares2026'
+      passwordAdmin: 'mijares2026',
+      modules: { scheduleSettings: 'active' }
     }
   ]));
 
@@ -402,7 +515,8 @@ test('renovar desde SuperAdmin conserva estado y guarda turno rápido por sede e
       nombreBarberia: 'Sede Central',
       estadoLicencia: 'Activa',
       diasRestantes: 30,
-      quick_turn_enabled: false
+      quick_turn_enabled: false,
+      modules: { quickTurn: 'locked', barberIncentives: 'hidden' }
     },
     {
       id: 'independent-1',
@@ -410,7 +524,8 @@ test('renovar desde SuperAdmin conserva estado y guarda turno rápido por sede e
       entityType: 'independent',
       estadoLicencia: 'Activa',
       isIndefinite: true,
-      quick_turn_enabled: false
+      quick_turn_enabled: false,
+      modules: { quickTurn: 'hidden', shareBookingLink: 'locked' }
     }
   ]));
   localStorage.setItem('gol_cut_perfiles_independientes', JSON.stringify([{
@@ -419,7 +534,8 @@ test('renovar desde SuperAdmin conserva estado y guarda turno rápido por sede e
     nombreBarberia: 'Perfil Solista',
     estadoLicencia: 'Activa',
     isIndefinite: true,
-    quick_turn_enabled: false
+    quick_turn_enabled: false,
+    modules: { quickTurn: 'hidden', shareBookingLink: 'locked' }
   }]));
 
   const firstRender = render(<App />);
@@ -427,7 +543,9 @@ test('renovar desde SuperAdmin conserva estado y guarda turno rápido por sede e
 
   const shopRow = screen.getAllByRole('row', { name: /Sede Central/ })
     .find(row => within(row).queryByRole('button', { name: 'Aplicar / renovar' }));
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Turno rápido / sin celular para Sede Central' }));
+  fireEvent.change(screen.getByRole('combobox', {
+    name: 'Estado de Turno rápido / cobro sin cita para Sede Central'
+  }), { target: { value: 'active' } });
   fireEvent.click(within(shopRow).getByRole('button', { name: 'Aplicar / renovar' }));
   await waitFor(() => expect(JSON.parse(localStorage.getItem('gol_cut_tenants'))
     .find(tenant => tenant.id === 'shop-1')).toEqual(expect.objectContaining({
@@ -438,7 +556,7 @@ test('renovar desde SuperAdmin conserva estado y guarda turno rápido por sede e
         maxBarbers: 4,
         priceCop: 0,
         uiMode: 'full',
-        modules: expect.objectContaining({ quickTurn: true })
+        modules: expect.objectContaining({ quickTurn: 'active', barberIncentives: 'hidden' })
       })
     })
   })));
@@ -450,19 +568,26 @@ test('renovar desde SuperAdmin conserva estado y guarda turno rápido por sede e
 
   const independentRow = screen.getAllByRole('row', { name: /Perfil Solista/ })
     .find(row => within(row).queryByRole('button', { name: 'Aplicar / renovar' }));
-  fireEvent.click(screen.getByRole('checkbox', { name: 'Turno rápido / sin celular para Perfil Solista' }));
+  fireEvent.change(screen.getByRole('combobox', {
+    name: 'Estado de Turno rápido / cobro sin cita para Perfil Solista'
+  }), { target: { value: 'active' } });
   fireEvent.click(within(independentRow).getByRole('button', { name: 'Aplicar / renovar' }));
   await waitFor(() => expect(JSON.parse(localStorage.getItem('gol_cut_perfiles_independientes'))[0])
     .toEqual(expect.objectContaining({
       estadoLicencia: 'Activa',
-      quick_turn_enabled: true
+      quick_turn_enabled: true,
+      modules: expect.objectContaining({ quickTurn: 'active', shareBookingLink: 'locked' })
     })));
 
   firstRender.unmount();
   render(<App />);
   iniciarSesion('elkin-dev26', 'elkin2026');
-  expect(screen.getByRole('checkbox', { name: 'Turno rápido / sin celular para Sede Central' })).toBeChecked();
-  expect(screen.getByRole('checkbox', { name: 'Turno rápido / sin celular para Perfil Solista' })).toBeChecked();
+  expect(screen.getByRole('combobox', {
+    name: 'Estado de Turno rápido / cobro sin cita para Sede Central'
+  })).toHaveValue('active');
+  expect(screen.getByRole('combobox', {
+    name: 'Estado de Turno rápido / cobro sin cita para Perfil Solista'
+  })).toHaveValue('active');
 });
 
 test('el desarrollador entra al panel del barbero vinculado y ve solo sus citas e insumos', () => {
@@ -786,7 +911,7 @@ test('el consolidado independiente suma citas completadas y cobros walk-in de ho
   ]));
   localStorage.setItem('gol_cut_tenants', JSON.stringify([
     { id: 't1', nombreBarberia: 'Sede Principal', estadoLicencia: 'Activa', diasRestantes: 30 },
-    { id: 'indep_tenant', nombreBarberia: 'Barbería Independiente', estadoLicencia: 'Activa', diasRestantes: 30, entityType: 'independent', quick_turn_enabled: true }
+    { id: 'indep_tenant', nombreBarberia: 'Barbería Independiente', estadoLicencia: 'Activa', diasRestantes: 30, entityType: 'independent', quick_turn_enabled: true, modules: { incomeConsolidation: 'active', quickTurn: 'active' } }
   ]));
 
   render(<App />);
@@ -798,6 +923,34 @@ test('el consolidado independiente suma citas completadas y cobros walk-in de ho
   await waitFor(() => {
     expect(screen.getByText('💰 Consolidado Ganancias Hoy').parentElement.textContent).toContain((61000).toLocaleString());
   });
+});
+
+test('muestra aviso de módulos con candado, oculta módulos ocultos y conserva el resto del perfil', () => {
+  localStorage.setItem('gol_cut_perfiles_independientes', JSON.stringify([{
+    id: 'independent-1',
+    sedeId: 'independent-1',
+    nombreBarberia: 'Perfil Solista',
+    propietario: 'Barbero Uno',
+    username: 'independiente',
+    clave: 'solo2026',
+    estadoLicencia: 'Activa',
+    isIndefinite: true,
+    serviciosPropios: [{ id: 'service-1', nombre: 'Corte', precio: 30000 }],
+    modules: {
+      incomeConsolidation: 'locked',
+      viewIncome: 'hidden',
+      shareBookingLink: 'hidden'
+    }
+  }]));
+
+  render(<App />);
+  iniciarSesion('independiente', 'solo2026');
+
+  expect(screen.getByRole('status', { name: 'Consolidar ganancias con candado' }))
+    .toHaveTextContent('Sube de plan');
+  expect(screen.queryByText('💰 Consolidado Ganancias Hoy')).not.toBeInTheDocument();
+  expect(screen.queryByText('Comparte tu agenda de reservas')).not.toBeInTheDocument();
+  expect(screen.getByText(/Citas Agendadas por Clientes \(En Tiempo Real\)/)).toBeInTheDocument();
 });
 
 test('el independiente ve el espacio de autogestión cuando el desarrollador lo habilita', () => {

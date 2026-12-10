@@ -13,6 +13,13 @@ const dateFormatter = new Intl.DateTimeFormat('es-CO', {
   month: '2-digit',
   day: '2-digit'
 });
+const getModuleState = (modules, key) => {
+  const value = modules && typeof modules === 'object' ? modules[key] : undefined;
+  if (value === true || value === 1 || value === 'true' || value === 'activo') return 'active';
+  if (value === false || value === 0 || value === 'false' || value === 'oculto') return 'hidden';
+  if (value === 'candado') return 'locked';
+  return ['active', 'locked', 'hidden'].includes(value) ? value : 'hidden';
+};
 
 const monthKeyFor = (timestamp) => {
   const date = new Date(timestamp);
@@ -586,6 +593,11 @@ export default function DeveloperGlobalAccounts({
       : account.source.saasPlanId || '';
     const selectedSaasPlan = saasPlans.find(item => String(item.id) === String(selectedSaasPlanId));
     const selectedComponents = getSelectedPlanComponents(account);
+    const selectedModules = membership.modules
+      || account.source.modules
+      || selectedComponents?.modules
+      || (getAccountModules ? getAccountModules(account.source) : account.source.modules);
+    const quickTurnEnabled = membership.quickTurnEnabled ?? (account.source.quick_turn_enabled === true);
     if (plan.kind !== 'indefinite' && (!Number.isInteger(days) || days < 1 || days > 3650)) {
       window.alert('Ingresa una cantidad válida de días (1–3650).');
       return;
@@ -612,14 +624,8 @@ export default function DeveloperGlobalAccounts({
           saasPlanName: selectedSaasPlan?.name || account.source.membershipPlanName || '',
           maxBarbers: Number(membershipOverrides[account.key]?.maxBarbers ?? account.source.maxBarbers) || (account.kind === 'tenant' ? 4 : 1),
           priceCop: Number(membershipOverrides[account.key]?.priceCop ?? account.source.priceCop) || 0,
-          modules: membership.modules
-            || account.source.modules
-            || selectedComponents?.modules
-            || (getAccountModules ? getAccountModules(account.source) : account.source.modules),
-          quickTurnEnabled: membership.quickTurnEnabled
-            ?? membership.modules?.quickTurn
-            ?? selectedComponents?.modules?.quickTurn
-            ?? (account.source.quick_turn_enabled === true)
+          ...(selectedModules && Object.keys(selectedModules).length ? { modules: selectedModules } : {}),
+          quickTurnEnabled
         } : {})
       });
     } catch (error) {
@@ -759,7 +765,7 @@ export default function DeveloperGlobalAccounts({
                       <label style={{ display: 'flex', alignItems: 'center', gap: '5px', color: '#fbbf24', fontSize: '10px', width: '100%' }}>
                         <input
                           type="checkbox"
-                          aria-label={`Turno rápido / sin celular para ${account.name}`}
+                          aria-label={`Cobro sin cita habilitado operativamente para ${account.name}`}
                           checked={membershipOverrides[account.key]?.quickTurnEnabled ?? (account.source.quick_turn_enabled === true)}
                           disabled={busyKey === account.key}
                           onChange={event => setMembershipOverrides(current => ({
@@ -767,10 +773,10 @@ export default function DeveloperGlobalAccounts({
                             [account.key]: { ...current[account.key], quickTurnEnabled: event.target.checked }
                           }))}
                         />
-                        Turno rápido / sin celular
+                        Cobro sin cita habilitado operativamente
                       </label>
                     )}
-                    <div style={{ minWidth: '170px' }}>
+                    <div style={{ minWidth: '300px' }}>
                       <SubscriptionPlanSelector
                         label={`Plan para ${account.name}`}
                         value={selectedPlans[account.key] || defaultSubscriptionPlan()}
@@ -798,7 +804,7 @@ export default function DeveloperGlobalAccounts({
                                     maxBarbers: Number(selected.max_barbers),
                                     priceCop: Number(selected.price_cop),
                                     modules,
-                                    quickTurnEnabled: modules.quickTurn
+                                    quickTurnEnabled: getModuleState(modules, 'quickTurn') === 'active'
                                   }
                                 }));
                               }
@@ -826,36 +832,52 @@ export default function DeveloperGlobalAccounts({
                             onChange={event => setMembershipOverrides(current => ({ ...current, [account.key]: { ...current[account.key], priceCop: event.target.value } }))}
                             style={{ width: '100%', boxSizing: 'border-box', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '6px', borderRadius: '5px', fontSize: '10px' }}
                           />
-                          <fieldset aria-label={`Módulos de ${account.name}`} style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', margin: '5px 0 0', padding: '6px', border: '1px solid #475569', borderRadius: '5px', color: '#cbd5e1', fontSize: '9px' }}>
-                            <legend style={{ color: '#a5b4fc', padding: '0 3px' }}>Funciones del plan</legend>
-                            {saasModuleOptions.map(({ key, label }) => {
-                              const selectedModules = membershipOverrides[account.key]?.modules
-                                || account.source.modules
-                                || getSelectedPlanComponents(account)?.modules
-                                || (getAccountModules ? getAccountModules(account.source) : account.source.modules)
-                                || {};
-                              return (
-                                <label key={key} style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
-                                  <input
-                                    type="checkbox"
-                                    aria-label={`${label} para ${account.name}`}
-                                    checked={selectedModules[key] === true}
-                                    onChange={event => {
-                                      const modules = { ...selectedModules, [key]: event.target.checked };
-                                      setMembershipOverrides(current => ({
-                                        ...current,
-                                        [account.key]: {
-                                          ...current[account.key],
-                                          modules,
-                                          ...(key === 'quickTurn' ? { quickTurnEnabled: event.target.checked } : {})
-                                        }
-                                      }));
-                                    }}
-                                  />
-                                  {label}
-                                </label>
-                              );
-                            })}
+                          <fieldset aria-label={`Módulos de ${account.name}`} style={{ display: 'grid', gridTemplateColumns: 'minmax(100px, 0.8fr) minmax(150px, 1.2fr)', gap: '6px', margin: '5px 0 0', padding: '6px', border: '1px solid #475569', borderRadius: '5px', color: '#cbd5e1', fontSize: '9px' }}>
+                            <legend style={{ color: '#a5b4fc', padding: '0 3px' }}>Perfil del plan</legend>
+                            <div style={{ borderRight: '1px solid #334155', paddingRight: '6px' }}>
+                              <strong style={{ display: 'block', color: '#93c5fd', marginBottom: '4px' }}>Perfil Básico</strong>
+                              {account.kind === 'tenant'
+                                ? 'Atender citas, crear barberos y administrar sillas.'
+                                : 'Atender y gestionar las citas del perfil independiente.'}
+                            </div>
+                            <div style={{ display: 'grid', gap: '4px' }}>
+                              <strong style={{ color: '#c4b5fd' }}>Perfil Superior</strong>
+                              {saasModuleOptions
+                                .filter(({ roles }) => !roles || roles.includes(account.kind === 'tenant' ? 'barbershop' : 'independent'))
+                                .map(({ key, label }) => {
+                                  const selectedModules = membershipOverrides[account.key]?.modules
+                                    || account.source.modules
+                                    || getSelectedPlanComponents(account)?.modules
+                                    || (getAccountModules ? getAccountModules(account.source) : account.source.modules)
+                                    || {};
+                                  return (
+                                    <label key={key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '4px' }}>
+                                      <span>{label}</span>
+                                      <select
+                                        aria-label={`Estado de ${label} para ${account.name}`}
+                                        value={getModuleState(selectedModules, key)}
+                                        disabled={busyKey === account.key}
+                                        onChange={event => {
+                                          const modules = { ...selectedModules, [key]: event.target.value };
+                                          setMembershipOverrides(current => ({
+                                            ...current,
+                                            [account.key]: {
+                                              ...current[account.key],
+                                              modules,
+                                              ...(key === 'quickTurn' ? { quickTurnEnabled: event.target.value === 'active' } : {})
+                                            }
+                                          }));
+                                        }}
+                                        style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', borderRadius: '4px', padding: '2px', fontSize: '9px' }}
+                                      >
+                                        <option value="active">Activo</option>
+                                        <option value="locked">Candado</option>
+                                        <option value="hidden">Oculto</option>
+                                      </select>
+                                    </label>
+                                  );
+                                })}
+                            </div>
                           </fieldset>
                         </>
                       )}

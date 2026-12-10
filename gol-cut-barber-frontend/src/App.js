@@ -83,43 +83,123 @@ export const normalizeUserProfileFields = fields => Object.entries(fields || {})
 }, {});
 
 export const SAAS_FEATURE_MODULES = [
-  { key: 'quickTurn', label: 'Turno rápido / cobro sin cita' },
-  { key: 'adminAsBarber', label: 'Motiladas para administrador' },
-  { key: 'dailyClosing', label: 'Cierre y liquidación del día' },
-  { key: 'localCash', label: 'Caja local' },
-  { key: 'outOfHoursActivity', label: 'Actividad de barberos fuera de horario' },
-  { key: 'barberQuickTurns', label: 'Activar motiladas como barbero' }
+  { key: 'quickTurn', label: 'Turno rápido / cobro sin cita', roles: ['barbershop', 'independent'], legacy: true },
+  { key: 'adminAsBarber', label: 'Motiladas para administrador', roles: ['barbershop'], legacy: true },
+  { key: 'dailyClosing', label: 'Cierre y liquidación del día', roles: ['barbershop'], legacy: true },
+  { key: 'localCash', label: 'Caja local', roles: ['barbershop'], legacy: true },
+  { key: 'outOfHoursActivity', label: 'Actividad de barberos fuera de horario', roles: ['barbershop'], legacy: true },
+  { key: 'barberQuickTurns', label: 'Activar motiladas como barbero', roles: ['barbershop'], legacy: true },
+  { key: 'barberIncentives', label: 'Incentivos para barberos y sillas', roles: ['barbershop'] },
+  { key: 'servicePricing', label: 'Servicios y precios', roles: ['barbershop'] },
+  { key: 'inventory', label: 'Inventario', roles: ['barbershop'] },
+  { key: 'scheduleSettings', label: 'Ajustes y tiempos', roles: ['barbershop'] },
+  { key: 'incomeConsolidation', label: 'Consolidar ganancias', roles: ['independent'] },
+  { key: 'viewIncome', label: 'Ver mis ingresos', roles: ['independent'] },
+  { key: 'previousMonthIncome', label: 'Consolidado del mes anterior', roles: ['independent'] },
+  { key: 'totalAppointments', label: 'Atenciones totales / citas', roles: ['independent'] },
+  { key: 'independentAgendaControl', label: 'Control de bloqueo de agenda', roles: ['independent'] },
+  { key: 'shareBookingLink', label: 'Compartir enlace por WhatsApp o Instagram', roles: ['independent'] }
 ];
 
-const normalizeSaasModules = (modules, fallbackEnabled = true) => (
-  SAAS_FEATURE_MODULES.reduce((normalized, { key }) => ({
-    ...normalized,
-    [key]: typeof modules?.[key] === 'boolean' ? modules[key] : fallbackEnabled
-  }), modules && typeof modules === 'object' && !Array.isArray(modules) ? modules : {})
-);
+const SAAS_MODULE_STATES = ['active', 'locked', 'hidden'];
+
+export const getSaasModuleState = (modules, key, fallback = 'hidden') => {
+  const value = modules && typeof modules === 'object' ? modules[key] : undefined;
+  if (value === true || value === 1 || value === 'true' || value === 'activo') return 'active';
+  if (value === false || value === 0 || value === 'false' || value === 'oculto') return 'hidden';
+  if (value === 'candado') return 'locked';
+  return SAAS_MODULE_STATES.includes(value) ? value : fallback;
+};
+
+export const normalizeSaasModules = (modules, fallbackEnabled = true) => {
+  const source = modules && typeof modules === 'object' && !Array.isArray(modules)
+    ? modules
+    : {};
+  return SAAS_FEATURE_MODULES.reduce((normalized, { key, legacy }) => {
+    const defaultState = legacy && fallbackEnabled ? 'active' : 'hidden';
+    return {
+      ...normalized,
+      [key]: getSaasModuleState(source, key, defaultState)
+    };
+  }, source);
+};
 
 const getAccountSaasModules = account => {
-  const modules = account?.modules || account?.app_settings?.saasMembership?.modules;
+  const modules = {
+    ...(account?.app_settings?.saasMembership?.modules || {}),
+    ...(account?.modules || {})
+  };
   return normalizeSaasModules(modules, account?.uiMode !== 'basic');
 };
 
-const hasAccountSaasModules = account => Boolean(
-  account?.modules || account?.app_settings?.saasMembership?.modules
-);
+const getSaasModulesForRole = role => SAAS_FEATURE_MODULES.filter(module => (
+  module.roles.includes(role)
+));
 
-function SaasModuleCheckboxes({ modules, onChange, labelSuffix = '' }) {
-  return SAAS_FEATURE_MODULES.map(({ key, label }) => (
-    <label key={key} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-      <input
-        type="checkbox"
-        aria-label={`${label}${labelSuffix ? ` ${labelSuffix}` : ''}`}
-        checked={modules[key] === true}
-        onChange={event => onChange({ ...modules, [key]: event.target.checked })}
-      />
-      {label}
-    </label>
-  ));
+function SaasFeatureColumns({ role, modules, onChange, labelSuffix = '' }) {
+  const isBarbershop = role === 'barbershop';
+  const safeModules = normalizeSaasModules(modules, false);
+  return (
+    <div style={{ gridColumn: '1 / -1', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))', gap: '8px' }}>
+      <section aria-label={`Perfil Básico${labelSuffix ? ` ${labelSuffix}` : ''}`} style={{ padding: '9px', border: '1px solid #475569', borderRadius: '6px', color: '#cbd5e1', fontSize: '10px' }}>
+        <strong style={{ display: 'block', color: '#93c5fd', marginBottom: '5px' }}>Perfil Básico</strong>
+        {isBarbershop
+          ? 'Atender citas, crear barberos y administrar sillas.'
+          : 'Atender y gestionar las citas del perfil independiente.'}
+      </section>
+      <fieldset aria-label={`Perfil Superior${labelSuffix ? ` ${labelSuffix}` : ''}`} style={{ display: 'grid', gap: '6px', margin: 0, padding: '9px', border: '1px solid #7c3aed', borderRadius: '6px', color: '#cbd5e1', fontSize: '10px' }}>
+        <legend style={{ color: '#c4b5fd', padding: '0 4px' }}>Perfil Superior · activa los módulos deseados</legend>
+        {getSaasModulesForRole(role).map(({ key, label }) => (
+          <label key={key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+            <span>{label}</span>
+            <select
+              aria-label={`Estado de ${label}${labelSuffix ? ` ${labelSuffix}` : ''}`}
+              value={safeModules[key]}
+              onChange={event => onChange({ ...safeModules, [key]: event.target.value }, key)}
+              style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #475569', borderRadius: '4px', padding: '3px', fontSize: '10px' }}
+            >
+              <option value="active">Activo</option>
+              <option value="locked">Candado</option>
+              <option value="hidden">Oculto</option>
+            </select>
+          </label>
+        ))}
+      </fieldset>
+    </div>
+  );
 }
+
+function SaasModuleAccess({ modules, moduleKey, label, children }) {
+  const state = getSaasModuleState(modules, moduleKey);
+  if (state === 'hidden') return null;
+  if (state === 'locked') {
+    return (
+      <section role="status" aria-label={`${label} con candado`} style={{ padding: '12px', border: '1px solid #f59e0b', borderRadius: '8px', backgroundColor: '#451a03', color: '#fde68a', fontSize: '11px' }}>
+        <strong>{label} está bloqueado por tu plan.</strong> Sube de plan o contacta al desarrollador para activarlo.
+      </section>
+    );
+  }
+  return children || null;
+}
+
+export const shouldShowDeveloperAccount = (account, currentTime = Date.now()) => {
+  if (account?.app_settings?.developerAccountVisible === true) return true;
+  if (account?.isIndefinite === true || account?.is_indefinite === true) return false;
+  const expiryValue = account?.subscription_expires_at
+    || account?.expiresAt
+    || account?.expires_at;
+  if (!expiryValue) return false;
+  const expiry = new Date(expiryValue).getTime();
+  const now = currentTime instanceof Date
+    ? currentTime.getTime()
+    : typeof currentTime === 'number'
+      ? currentTime
+      : new Date(currentTime).getTime();
+  return Number.isFinite(expiry)
+    && Number.isFinite(now)
+    && expiry > now
+    && expiry - now <= 2 * DAY_MS;
+};
 
 export const getSaasPlanComponents = (plan, role) => {
   const normalizedName = String(plan?.name || '')
@@ -162,7 +242,10 @@ export const getSaasPlanComponents = (plan, role) => {
 const defaultSaasPlanComponents = (name, role) => {
   const defaults = getSaasPlanComponents({ name }, role);
   return {
-    modules: defaults.modules,
+    modules: normalizeSaasModules(
+      String(name || '').trim() ? defaults.modules : {},
+      Boolean(String(name || '').trim()) && defaults.uiMode !== 'basic'
+    ),
     suppliesEnabled: defaults.suppliesEnabled
   };
 };
@@ -2165,10 +2248,8 @@ export default function App() {
             currentTime={currentTime}
             activeRole={activeRole}
             isDeveloperView={isDeveloperView}
-            uiMode={perfilIndependienteActual?.uiMode || 'full'}
             showPlanInfo={Boolean(perfilIndependienteActual?.showPlanInfo)}
             onSaveProfileFields={persistUserProfileFields}
-            onToggleDeveloperAccount={saveDeveloperAccountVisibility}
             onSaveLogo={saveIndependentLogo}
             onSaveSupplies={saveIndependentSupplies}
             onAppointmentReceived={recibirCitaRealtime}
@@ -2194,10 +2275,8 @@ export default function App() {
             platformDeveloperConfig={platformDeveloperConfig}
             onRedeemSubscription={redeemAccountSubscription}
             onToggleBarberSelfManagement={updateBarberSelfManagementPermission}
-            onToggleDeveloperAccount={saveDeveloperAccountVisibility}
             licenciaVencida={usuarioAutenticado?.role === 'superadmin' ? false : cuentaBloqueada(tenantActualParaAdmin)}
             showPlanInfo={Boolean(tenantActualParaAdmin?.showPlanInfo)}
-            uiMode={tenantActualParaAdmin?.uiMode || 'full'}
             membershipPlanName={tenantActualParaAdmin?.membershipPlanName || ''}
             membershipPriceCop={tenantActualParaAdmin?.priceCop || 0}
             membershipMaxBarbers={tenantActualParaAdmin?.maxBarbers || 4}
@@ -2259,6 +2338,7 @@ export default function App() {
             perfilesIndependientes={perfilesIndependientes}
             setPerfilesIndependientes={setPerfilesIndependientes}
             onSaveProfileFields={persistUserProfileFields}
+            onToggleDeveloperAccount={saveDeveloperAccountVisibility}
             setActiveRole={setActiveRole}
             incentivos={incentivos}
             setIncentivos={setIncentivos}
@@ -3110,8 +3190,8 @@ function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onE
   const sedeBarbero = tenants.find(t => t.id === barberoActual?.sedeId) || tenantPrincipal;
   const barberModules = getAccountSaasModules(sedeBarbero);
   const barberQuickTurnEnabled = sedeBarbero?.quick_turn_enabled === true
-    && barberModules.quickTurn
-    && barberModules.barberQuickTurns;
+    && getSaasModuleState(barberModules, 'quickTurn') === 'active'
+    && getSaasModuleState(barberModules, 'barberQuickTurns') === 'active';
   const passwordChangeTimestamp = passwordChangedAt ? new Date(passwordChangedAt).getTime() : NaN;
   const canChangeBarberPassword = Number.isFinite(passwordChangeTimestamp)
     && Date.now() - passwordChangeTimestamp >= 90 * DAY_MS
@@ -3531,6 +3611,10 @@ function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onE
               </form>
             </div>
           )}
+          {!barberQuickTurnEnabled && getSaasModuleState(barberModules, 'quickTurn') === 'locked'
+            && <SaasModuleAccess modules={barberModules} moduleKey="quickTurn" label="Turno rápido / cobro sin cita" />}
+          {!barberQuickTurnEnabled && getSaasModuleState(barberModules, 'barberQuickTurns') === 'locked'
+            && <SaasModuleAccess modules={barberModules} moduleKey="barberQuickTurns" label="Motiladas como barbero" />}
         </div>
       )}
 
@@ -3618,7 +3702,7 @@ function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onE
   );
 }
 
-function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependientes, perfilesIndependientes, tenants = [], citas, onCrearCita, onActualizarCita, onEliminarCita, onCerrarSesion, devConfig, platformDeveloperConfig, onRedeemSubscription, currentTime = Date.now(), activeRole, isDeveloperView, uiMode = 'full', showPlanInfo = false, onSaveProfileFields, onToggleDeveloperAccount, onSaveLogo, onSaveSupplies, onAppointmentReceived }) {
+function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependientes, perfilesIndependientes, tenants = [], citas, onCrearCita, onActualizarCita, onEliminarCita, onCerrarSesion, devConfig, platformDeveloperConfig, onRedeemSubscription, currentTime = Date.now(), activeRole, isDeveloperView, showPlanInfo = false, onSaveProfileFields, onSaveLogo, onSaveSupplies, onAppointmentReceived }) {
   const [servicioNombre, setServicioNombre] = useState('');
   const [servicioPrecio, setServicioPrecio] = useState('');
   const [servicioDuracion, setServicioDuracion] = useState('30 min');
@@ -3666,17 +3750,11 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
   const tenantActivo = tenants.find(tenant => tenant.id === (perfilIndependiente.sedeId || perfilIndependiente.id))
     || perfilIndependiente;
   const independentModules = getAccountSaasModules(tenantActivo);
+  const isBasicIndependentProfile = !getSaasModulesForRole('independent')
+    .some(({ key }) => getSaasModuleState(independentModules, key) === 'active');
   const independentQuickTurnEnabled = tenantActivo?.quick_turn_enabled === true
-    && independentModules.quickTurn;
-  const showDeveloperAccount = tenantActivo?.app_settings?.developerAccountVisible !== false;
-  const handleDeveloperAccountVisibility = async enabled => {
-    try {
-      if (!onToggleDeveloperAccount) throw new Error('No está disponible el ajuste de visibilidad de los datos de pago.');
-      await onToggleDeveloperAccount(perfilIndependiente, enabled);
-    } catch (error) {
-      alert(error.message || 'No se pudo guardar la visibilidad de los datos de pago.');
-    }
-  };
+    && getSaasModuleState(independentModules, 'quickTurn') === 'active';
+  const showDeveloperAccount = shouldShowDeveloperAccount(tenantActivo, currentTime);
 
   const urlWhatsappIndep = `https://wa.me/${devConfig?.whatsappSoporte || '573001234567'}?text=${encodeURIComponent(`Hola, soy ${perfilIndependiente.propietario} de la barbería independiente "${perfilIndependiente.nombreBarberia}" y deseo gestionar mi renovación o soporte.`)}`;
 
@@ -3984,15 +4062,6 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
           />
         </div>
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-          {!isDeveloperView && <label style={{ display: 'flex', alignItems: 'center', gap: '5px', color: '#cbd5e1', fontSize: '10px' }}>
-            <input
-              type="checkbox"
-              aria-label="Mostrar cuenta del desarrollador"
-              checked={showDeveloperAccount}
-              onChange={event => handleDeveloperAccountVisibility(event.target.checked)}
-            />
-            Mostrar cuenta del desarrollador
-          </label>}
           {activeRole !== 'evaluador' && activeRole !== 'sucursal_demo' && (
             <a href={urlWhatsappIndep} target="_blank" rel="noopener noreferrer" style={{ backgroundColor: '#059669', color: '#fff', textDecoration: 'none', padding: '8px 12px', borderRadius: '6px', fontSize: '11px', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '6px' }}>
               <MessageCircle style={{ width: '14px', height: '14px' }} /> WhatsApp Soporte / Renovar
@@ -4002,7 +4071,7 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
         </div>
       </div>
 
-      {uiMode !== 'basic' && <RoleGuide role="independent" />}
+      {!isBasicIndependentProfile && <RoleGuide role="independent" />}
       {showPlanInfo && (
         <MembershipInfoCard
           planName={perfilIndependiente.membershipPlanName}
@@ -4056,14 +4125,14 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
           {independentProfileError && <p role="alert" style={{ margin: 0, color: '#fca5a5', fontSize: '10px' }}>{independentProfileError}</p>}
         </section>
       )}
-      {uiMode !== 'basic' && supabaseConfigured && !isDeveloperView && (
+      {!isBasicIndependentProfile && supabaseConfigured && !isDeveloperView && (
         <RealtimeAppointmentAlerts
           entityId={perfilIndependiente.id}
           onAppointmentReceived={onAppointmentReceived}
         />
       )}
 
-      {uiMode !== 'basic' && (
+      <SaasModuleAccess modules={independentModules} moduleKey="shareBookingLink" label="Compartir enlace para agendar">
         <section style={{ backgroundColor: '#0f172a', border: '1px solid #3b82f6', borderRadius: '10px', padding: '12px' }}>
           <h3 style={{ margin: '0 0 8px', color: '#93c5fd', fontSize: '13px' }}>Comparte tu agenda de reservas</h3>
           <p style={{ margin: '0 0 8px', color: '#cbd5e1', fontSize: '10px', wordBreak: 'break-all' }}>{independentBookingUrl}</p>
@@ -4082,9 +4151,9 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
             </button>
           </div>
         </section>
-      )}
+      </SaasModuleAccess>
 
-      {uiMode !== 'basic' && (
+      {!isBasicIndependentProfile && (
         <section style={{ backgroundColor: '#0f172a', border: '1px solid #334155', borderRadius: '10px', padding: '12px' }}>
           <h3 style={{ margin: '0 0 8px', color: '#fbbf24', fontSize: '13px' }}>Cartera y notas de clientes</h3>
           <form onSubmit={handleSaveClientNote} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '7px' }}>
@@ -4105,7 +4174,7 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
         </section>
       )}
 
-      {uiMode !== 'basic' && (
+      {!isBasicIndependentProfile && (
         <section style={{ backgroundColor: '#0f172a', border: '1px solid #a855f7', borderRadius: '10px', padding: '12px' }}>
           <h3 style={{ margin: '0 0 8px', color: '#d8b4fe', fontSize: '13px' }}>Metas y bolsillos de ahorro</h3>
           <form onSubmit={handleCreatePersonalGoal} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '7px' }}>
@@ -4142,24 +4211,32 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
       )}
 
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
+        <SaasModuleAccess modules={independentModules} moduleKey="incomeConsolidation" label="Consolidar ganancias">
         <div style={{ backgroundColor: '#0f172a', border: '1px solid #059669', padding: '14px', borderRadius: '10px' }}>
           <span style={{ fontSize: '11px', color: '#34d399', fontWeight: 'bold' }}>💰 Consolidado Ganancias Hoy</span>
           <p style={{ fontSize: '24px', fontWeight: 'bold', margin: '4px 0 0 0', color: '#34d399' }}>${ingresosHoy.toLocaleString()}</p>
         </div>
+        </SaasModuleAccess>
+        <SaasModuleAccess modules={independentModules} moduleKey="viewIncome" label="Ver mis ingresos">
         <div style={{ backgroundColor: '#0f172a', border: '1px solid #059669', padding: '14px', borderRadius: '10px' }}>
           <span style={{ fontSize: '11px', color: '#34d399', fontWeight: 'bold' }}>💰 Mis Ingresos Mes Actual (Caja)</span>
           <p style={{ fontSize: '24px', fontWeight: 'bold', margin: '4px 0 0 0', color: '#34d399' }}>${ingresosTotales.toLocaleString()}</p>
         </div>
-        {uiMode !== 'basic' && <div style={{ backgroundColor: '#0f172a', border: '1px solid #3b82f6', padding: '14px', borderRadius: '10px' }}>
+        </SaasModuleAccess>
+        <SaasModuleAccess modules={independentModules} moduleKey="previousMonthIncome" label="Consolidado del mes anterior">
+        <div style={{ backgroundColor: '#0f172a', border: '1px solid #3b82f6', padding: '14px', borderRadius: '10px' }}>
           <span style={{ fontSize: '11px', color: '#60a5fa', fontWeight: 'bold' }}>📊 Consolidado Mes Anterior (Comparativa)</span>
           <p style={{ fontSize: '24px', fontWeight: 'bold', margin: '4px 0 0 0', color: '#60a5fa' }}>${(perfilIndependiente.ingresosMesAnterior || 0).toLocaleString()}</p>
-        </div>}
+        </div>
+        </SaasModuleAccess>
+        <SaasModuleAccess modules={independentModules} moduleKey="totalAppointments" label="Atenciones totales y citas">
         <div style={{ backgroundColor: '#0f172a', border: '1px solid rgba(245, 158, 11, 0.3)', padding: '14px', borderRadius: '10px' }}>
           <span style={{ fontSize: '11px', color: '#fbbf24', fontWeight: 'bold' }}>✂️ Total Atenciones / Citas</span>
           <p style={{ fontSize: '24px', fontWeight: 'bold', margin: '4px 0 0 0' }}>{misCitasIndependiente.length}</p>
         </div>
+        </SaasModuleAccess>
       </div>
-      {perfilIndependiente.showChairRent && (
+      {perfilIndependiente.showChairRent && getSaasModuleState(independentModules, 'viewIncome') === 'active' && (
         <section style={{ backgroundColor: '#0f172a', border: '1px solid #f59e0b', borderRadius: '10px', padding: '14px' }}>
           <h3 style={{ margin: '0 0 8px', color: '#fbbf24', fontSize: '13px' }}>Costo y ganancia libre de puesto</h3>
           <form onSubmit={handleSaveChairRent} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', marginBottom: '10px' }}>
@@ -4181,6 +4258,7 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
         </section>
       )}
 
+      <SaasModuleAccess modules={independentModules} moduleKey="independentAgendaControl" label="Control de bloqueo de agenda">
       <div style={{ backgroundColor: '#0f172a', border: '1px solid rgba(245, 158, 11, 0.3)', padding: '16px', borderRadius: '12px' }}>
         <h3 style={{ fontSize: '14px', color: '#fbbf24', margin: '0 0 10px 0' }}>🛑 Control de Pausa / Bloqueo de Agenda Autónoma</h3>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
@@ -4198,6 +4276,7 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
           </form>
         </div>
       </div>
+      </SaasModuleAccess>
 
       <div style={{ backgroundColor: '#0f172a', border: '1px solid rgba(245, 158, 11, 0.3)', padding: '16px', borderRadius: '12px' }}>
         <h3 style={{ fontSize: '14px', color: '#fbbf24', margin: '0 0 10px 0' }}>📅 Citas Agendadas por Clientes (En Tiempo Real)</h3>
@@ -4219,7 +4298,7 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
                   <span>{c.fecha} - {c.hora}</span>
                   <span style={{ color: '#34d399', fontWeight: 'bold' }}>${(c.precio || 0).toLocaleString()}</span>
                 </div>
-                {uiMode !== 'basic' && (() => {
+                {!isBasicIndependentProfile && (() => {
                   const history = summarizeRecentClientHistory(misCitasIndependiente, c.cliente);
                   return history && <p style={{ margin: '6px 0 0', color: '#94a3b8', fontSize: '9px' }}>Últimas citas del cliente: {history.completed} completadas · {history.cancelled} anuladas.</p>;
                 })()}
@@ -4300,6 +4379,8 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
               </form>
             </section>
           )}
+          {!independentQuickTurnEnabled && getSaasModuleState(independentModules, 'quickTurn') === 'locked'
+            && <SaasModuleAccess modules={independentModules} moduleKey="quickTurn" label="Turno rápido / cobro sin cita" />}
         </div>
       )}
 
@@ -4328,11 +4409,17 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
   );
 }
 
-function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActualizarCita, onEliminarCita, currentTime, barberos, setBarberos, productos, setProductos, servicios, setServicios, devConfig, platformDeveloperConfig, onRedeemSubscription, onToggleBarberSelfManagement, onToggleDeveloperAccount, licenciaVencida, incentivos, setIncentivos, credencialesAdmin, setCredencialesAdmin, tenantPrincipal, setTenants, tenants, agendaPausadaSede, bookingBlackouts, setBookingBlackouts, chairFeeConfig, setChairFeeConfig, logo, onLogoChange, showPlanInfo = false, uiMode = 'full', membershipPlanName = '', membershipPriceCop = 0, membershipMaxBarbers = 4, membershipExpiresAt }) {
+function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActualizarCita, onEliminarCita, currentTime, barberos, setBarberos, productos, setProductos, servicios, setServicios, devConfig, platformDeveloperConfig, onRedeemSubscription, onToggleBarberSelfManagement, licenciaVencida, incentivos, setIncentivos, credencialesAdmin, setCredencialesAdmin, tenantPrincipal, setTenants, tenants, agendaPausadaSede, bookingBlackouts, setBookingBlackouts, chairFeeConfig, setChairFeeConfig, logo, onLogoChange, showPlanInfo = false, membershipPlanName = '', membershipPriceCop = 0, membershipMaxBarbers = 4, membershipExpiresAt }) {
   const [tab, setTab] = useState('resumen');
   const isDeveloperView = usuario?.role === 'superadmin';
   const tenantModules = getAccountSaasModules(tenantActualParaAdmin);
-  const isBasicMode = uiMode === 'basic' && !hasAccountSaasModules(tenantActualParaAdmin);
+  const isBasicMode = !getSaasModulesForRole('barbershop')
+    .some(({ key }) => getSaasModuleState(tenantModules, key) === 'active');
+  const barberIncentivesState = getSaasModuleState(tenantModules, 'barberIncentives');
+  const servicePricingState = getSaasModuleState(tenantModules, 'servicePricing');
+  const inventoryState = getSaasModuleState(tenantModules, 'inventory');
+  const scheduleSettingsState = getSaasModuleState(tenantModules, 'scheduleSettings');
+  const outsideHoursActivityState = getSaasModuleState(tenantModules, 'outOfHoursActivity');
   const [outsideHoursEvents, setOutsideHoursEvents] = useState([]);
   const [outsideHoursExpanded, setOutsideHoursExpanded] = useState(false);
   const [outsideHoursError, setOutsideHoursError] = useState('');
@@ -4343,20 +4430,12 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
   const adminBarber = barberos.find(barber => (
     barber.esBarberoAdministrador && barber.sedeId === tenantActivo?.id
   ));
-  const adminAsBarberEnabled = Boolean(tenantModules.adminAsBarber
+  const adminAsBarberEnabled = Boolean(getSaasModuleState(tenantModules, 'adminAsBarber') === 'active'
     && adminBarber && adminBarber.active !== false && !adminBarber.pausado);
   const adminQuickTurnEnabled = tenantActivo?.quick_turn_enabled === true
-    && tenantModules.quickTurn
-    && tenantModules.barberQuickTurns;
-  const showDeveloperAccount = tenantActivo?.app_settings?.developerAccountVisible !== false;
-  const handleDeveloperAccountVisibility = async enabled => {
-    try {
-      if (!onToggleDeveloperAccount) throw new Error('No está disponible el ajuste de visibilidad de los datos de pago.');
-      await onToggleDeveloperAccount(tenantActivo, enabled);
-    } catch (error) {
-      alert(error.message || 'No se pudo guardar la visibilidad de los datos de pago.');
-    }
-  };
+    && getSaasModuleState(tenantModules, 'quickTurn') === 'active'
+    && getSaasModuleState(tenantModules, 'barberQuickTurns') === 'active';
+  const showDeveloperAccount = shouldShowDeveloperAccount(tenantActivo, currentTime);
   const [adminBarberSaving, setAdminBarberSaving] = useState(false);
   const [adminBarberError, setAdminBarberError] = useState('');
   const [selfManagementPermissionSavingId, setSelfManagementPermissionSavingId] = useState('');
@@ -4432,13 +4511,18 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
   };
 
   useEffect(() => {
-    const allowedBasicTabs = ['resumen', 'barberos', 'servicios'];
-    if (adminAsBarberEnabled) allowedBasicTabs.push('mis_motiladas');
-    if (isBasicMode && !allowedBasicTabs.includes(tab)) setTab('resumen');
-  }, [adminAsBarberEnabled, isBasicMode, tab]);
+    const availableTabs = ['resumen', 'barberos'];
+    if (barberIncentivesState !== 'hidden') availableTabs.push('incentivos');
+    if (servicePricingState !== 'hidden') availableTabs.push('servicios');
+    if (inventoryState !== 'hidden') availableTabs.push('productos');
+    if (scheduleSettingsState !== 'hidden') availableTabs.push('config_admin');
+    if (adminAsBarberEnabled) availableTabs.push('mis_motiladas');
+    if (!isBasicMode) availableTabs.push('guide');
+    if (!availableTabs.includes(tab)) setTab('resumen');
+  }, [adminAsBarberEnabled, barberIncentivesState, inventoryState, isBasicMode, scheduleSettingsState, servicePricingState, tab]);
 
   useEffect(() => {
-    if (!supabaseConfigured || !tenantActivo?.id || !tenantModules.outOfHoursActivity) return undefined;
+    if (!supabaseConfigured || !tenantActivo?.id || outsideHoursActivityState !== 'active') return undefined;
     let active = true;
     const loadOutsideHoursEvents = async () => {
       const { data, error } = await supabase
@@ -4466,7 +4550,7 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
       active = false;
       window.clearInterval(timer);
     };
-  }, [tenantActivo?.id, tenantModules.outOfHoursActivity]);
+  }, [outsideHoursActivityState, tenantActivo?.id]);
 
   const toggleBarberSelfManagement = async (barber, enabled) => {
     if (tenantActivo?.barberSelfManagementEnabled !== true || barber.esBarberoAdministrador) return;
@@ -5191,15 +5275,6 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
           <LogoUploader nombre={tenantActivo?.nombreBarberia || 'la barbería'} logo={logo} onChange={onLogoChange} />
         </div>
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-          {!isDeveloperView && <label style={{ display: 'flex', alignItems: 'center', gap: '5px', color: '#cbd5e1', fontSize: '10px' }}>
-            <input
-              type="checkbox"
-              aria-label="Mostrar cuenta del desarrollador"
-              checked={showDeveloperAccount}
-              onChange={event => handleDeveloperAccountVisibility(event.target.checked)}
-            />
-            Mostrar cuenta del desarrollador
-          </label>}
           <a href={urlWhatsapp} target="_blank" rel="noopener noreferrer" style={{ backgroundColor: '#059669', color: '#fff', textDecoration: 'none', padding: '6px 10px', borderRadius: '6px', fontSize: '11px', fontWeight: 'bold', display: 'flex', alignItems: 'center', gap: '4px' }}>
             <MessageCircle style={{ width: '14px', height: '14px' }} /> WhatsApp Soporte / Renovar
           </a>
@@ -5227,7 +5302,8 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
         />
       )}
 
-      {tenantModules.adminAsBarber && <section aria-label="Atención del administrador" style={{ backgroundColor: '#0f172a', border: '1px solid rgba(245, 158, 11, 0.35)', borderRadius: '9px', padding: '10px 12px' }}>
+      <SaasModuleAccess modules={tenantModules} moduleKey="adminAsBarber" label="Autogestión del administrador">
+      <section aria-label="Atención del administrador" style={{ backgroundColor: '#0f172a', border: '1px solid rgba(245, 158, 11, 0.35)', borderRadius: '9px', padding: '10px 12px' }}>
         <label style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#f8fafc', fontSize: '11px', fontWeight: 'bold', cursor: adminBarberSaving ? 'wait' : 'pointer' }}>
           <input
             type="checkbox"
@@ -5243,15 +5319,20 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
           Al activarlo, el administrador aparecerá en las reservas de la sede y podrá gestionar sus citas y producción aquí.
         </p>
         {adminBarberError && <p role="alert" style={{ margin: '7px 0 0', color: '#fca5a5', fontSize: '10px' }}>{adminBarberError}</p>}
-      </section>}
+      </section>
+      </SaasModuleAccess>
+      {getSaasModuleState(tenantModules, 'quickTurn') === 'locked'
+        && <SaasModuleAccess modules={tenantModules} moduleKey="quickTurn" label="Turno rápido / cobro sin cita" />}
+      {getSaasModuleState(tenantModules, 'barberQuickTurns') === 'locked'
+        && <SaasModuleAccess modules={tenantModules} moduleKey="barberQuickTurns" label="Motiladas como barbero" />}
 
       {barberosInactivos.length > 0 && (
         <div role="status" style={{ backgroundColor: '#451a03', border: '1px solid #f59e0b', color: '#fde68a', borderRadius: '8px', padding: '10px', fontSize: '11px' }}>
           Sin actividad por 30 días o más: {barberosInactivos.map(barber => barber.nombre).join(', ')}.
         </div>
       )}
-      {tenantModules.outOfHoursActivity && outsideHoursActivityEvents.length > 0 && (
-        <section aria-label="Alertas de actividad fuera de horario" style={{ backgroundColor: '#0f172a', border: '1px solid #334155', borderRadius: '7px', padding: '5px 8px', maxWidth: '520px' }}>
+      <SaasModuleAccess modules={tenantModules} moduleKey="outOfHoursActivity" label="Actividad de barberos fuera de horario">
+        {outsideHoursActivityEvents.length > 0 && <section aria-label="Alertas de actividad fuera de horario" style={{ backgroundColor: '#0f172a', border: '1px solid #334155', borderRadius: '7px', padding: '5px 8px', maxWidth: '520px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
             <h3 style={{ margin: 0, color: '#94a3b8', fontSize: '10px', fontWeight: '600' }}>
               Actividad fuera de horario ({outsideHoursActivityEvents.length})
@@ -5289,29 +5370,34 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
               );
             })}
           </div>
-        </section>
-      )}
+        </section>}
+      </SaasModuleAccess>
       {outsideHoursError && <p role="alert" style={{ margin: 0, backgroundColor: '#7f1d1d', color: '#fecaca', borderRadius: '6px', padding: '8px', fontSize: '11px' }}>{outsideHoursError}</p>}
 
       <div style={{ backgroundColor: '#0f172a', padding: '6px', borderRadius: '8px', border: '1px solid rgba(245, 158, 11, 0.3)', display: 'flex', gap: '6px', overflowX: 'auto', width: '100%', boxSizing: 'border-box' }}>
         <button type="button" onClick={() => setTab('resumen')} style={{ padding: '8px 12px', background: tab === 'resumen' ? '#f59e0b' : 'transparent', color: tab === 'resumen' ? '#020617' : '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold', whiteSpace: 'nowrap' }}>Resumen & Ingresos</button>
-        {!isBasicMode && <button type="button" onClick={() => setTab('incentivos')} style={{ padding: '8px 12px', background: tab === 'incentivos' ? '#f59e0b' : 'transparent', color: tab === 'incentivos' ? '#020617' : '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold', whiteSpace: 'nowrap' }}>🎁 Incentivos</button>}
+        {getSaasModuleState(tenantModules, 'barberIncentives') !== 'hidden' && <button type="button" onClick={() => setTab('incentivos')} style={{ padding: '8px 12px', background: tab === 'incentivos' ? '#f59e0b' : 'transparent', color: tab === 'incentivos' ? '#020617' : '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold', whiteSpace: 'nowrap' }}>🎁 Incentivos</button>}
         <button type="button" onClick={() => setTab('barberos')} style={{ padding: '8px 12px', background: tab === 'barberos' ? '#f59e0b' : 'transparent', color: tab === 'barberos' ? '#020617' : '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold', whiteSpace: 'nowrap' }}>Barberos & Sillas</button>
         {adminAsBarberEnabled && <button type="button" onClick={() => setTab('mis_motiladas')} style={{ padding: '8px 12px', background: tab === 'mis_motiladas' ? '#f59e0b' : 'transparent', color: tab === 'mis_motiladas' ? '#020617' : '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold', whiteSpace: 'nowrap' }}>Mis Motiladas</button>}
-        <button type="button" onClick={() => setTab('servicios')} style={{ padding: '8px 12px', background: tab === 'servicios' ? '#f59e0b' : 'transparent', color: tab === 'servicios' ? '#020617' : '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold', whiteSpace: 'nowrap' }}>Servicios & Precios</button>
-        {!isBasicMode && <button type="button" onClick={() => setTab('productos')} style={{ padding: '8px 12px', background: tab === 'productos' ? '#f59e0b' : 'transparent', color: tab === 'productos' ? '#020617' : '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold', whiteSpace: 'nowrap' }}>Inventario</button>}
-        {!isBasicMode && <button type="button" onClick={() => setTab('config_admin')} style={{ padding: '8px 12px', background: tab === 'config_admin' ? '#f59e0b' : 'transparent', color: tab === 'config_admin' ? '#020617' : '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold', whiteSpace: 'nowrap' }}>Ajustes & Tiempos</button>}
+        {getSaasModuleState(tenantModules, 'servicePricing') !== 'hidden' && <button type="button" onClick={() => setTab('servicios')} style={{ padding: '8px 12px', background: tab === 'servicios' ? '#f59e0b' : 'transparent', color: tab === 'servicios' ? '#020617' : '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold', whiteSpace: 'nowrap' }}>Servicios & Precios</button>}
+        {getSaasModuleState(tenantModules, 'inventory') !== 'hidden' && <button type="button" onClick={() => setTab('productos')} style={{ padding: '8px 12px', background: tab === 'productos' ? '#f59e0b' : 'transparent', color: tab === 'productos' ? '#020617' : '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold', whiteSpace: 'nowrap' }}>Inventario</button>}
+        {getSaasModuleState(tenantModules, 'scheduleSettings') !== 'hidden' && <button type="button" onClick={() => setTab('config_admin')} style={{ padding: '8px 12px', background: tab === 'config_admin' ? '#f59e0b' : 'transparent', color: tab === 'config_admin' ? '#020617' : '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold', whiteSpace: 'nowrap' }}>Ajustes & Tiempos</button>}
         {!isBasicMode && <button type="button" onClick={() => setTab('guide')} style={{ padding: '8px 12px', background: tab === 'guide' ? '#f59e0b' : 'transparent', color: tab === 'guide' ? '#020617' : '#fff', border: 'none', borderRadius: '6px', cursor: 'pointer', fontSize: '11px', fontWeight: 'bold', whiteSpace: 'nowrap' }}>Guía de uso</button>}
       </div>
 
       {tab === 'resumen' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
           {isBasicMode ? (
-            <section aria-label="Resumen básico de agenda" style={{ backgroundColor: '#0f172a', border: '1px solid #334155', padding: '12px', borderRadius: '10px' }}>
-              <strong style={{ color: '#cbd5e1', fontSize: '11px' }}>Citas de hoy: {citasDelDia.length}</strong>
-            </section>
+            <>
+              {getSaasModuleState(tenantModules, 'dailyClosing') === 'locked' && <SaasModuleAccess modules={tenantModules} moduleKey="dailyClosing" label="Cierre y liquidación del día" />}
+              {getSaasModuleState(tenantModules, 'localCash') === 'locked' && <SaasModuleAccess modules={tenantModules} moduleKey="localCash" label="Caja local" />}
+              <section aria-label="Resumen básico de agenda" style={{ backgroundColor: '#0f172a', border: '1px solid #334155', padding: '12px', borderRadius: '10px' }}>
+                <strong style={{ color: '#cbd5e1', fontSize: '11px' }}>Citas de hoy: {citasDelDia.length}</strong>
+              </section>
+            </>
           ) : (
             <>
+              <SaasModuleAccess modules={tenantModules} moduleKey="dailyClosing" label="Cierre y liquidación del día">
               <section aria-label="Resumen financiero de la sede" style={{ backgroundColor: '#0f172a', border: '1px solid #059669', padding: '14px', borderRadius: '10px' }}>
                 <h3 style={{ margin: '0 0 8px', color: '#34d399', fontSize: '13px' }}>Ingresos de citas y cobros rápidos</h3>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '10px', color: '#cbd5e1', fontSize: '11px' }}>
@@ -5321,7 +5407,7 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
                 </div>
               </section>
 
-              {tenantModules.dailyClosing && <section aria-label="Cierre diario y mensual por barbero" style={{ backgroundColor: '#0f172a', border: '1px solid rgba(245, 158, 11, 0.3)', padding: '14px', borderRadius: '10px' }}>
+              <section aria-label="Cierre diario y mensual por barbero" style={{ backgroundColor: '#0f172a', border: '1px solid rgba(245, 158, 11, 0.3)', padding: '14px', borderRadius: '10px' }}>
                 <h3 style={{ margin: '0 0 4px', color: '#fbbf24', fontSize: '13px' }}>Cierre y liquidación del día y del mes</h3>
                 <p style={{ margin: '0 0 10px', color: '#94a3b8', fontSize: '9px' }}>Solo se cuenta como producido un cobro completado; las anulaciones e inasistencias no suman ingresos. Los registros disponibles se limitan a esta sede.</p>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '8px' }}>
@@ -5348,9 +5434,11 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
                   ))}
                   {!barberClosingRows.length && <p style={{ color: '#94a3b8', fontSize: '10px' }}>No hay perfiles de barbero vinculados a esta sede.</p>}
                 </div>
-              </section>}
+              </section>
+              </SaasModuleAccess>
 
-              {tenantModules.localCash && <section aria-label="Ingresos y egresos del local" style={{ backgroundColor: '#0f172a', border: '1px solid #3b82f6', padding: '14px', borderRadius: '10px' }}>
+              <SaasModuleAccess modules={tenantModules} moduleKey="localCash" label="Caja local">
+              <section aria-label="Ingresos y egresos del local" style={{ backgroundColor: '#0f172a', border: '1px solid #3b82f6', padding: '14px', borderRadius: '10px' }}>
                 <h3 style={{ margin: '0 0 4px', color: '#93c5fd', fontSize: '13px' }}>Caja del local: otros ingresos y egresos</h3>
                 <p style={{ margin: '0 0 10px', color: '#94a3b8', fontSize: '9px' }}>Los cobros de servicios se calculan desde las citas completadas. Estos movimientos adicionales se guardan solo en este navegador y separados por sede.</p>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '8px', marginBottom: '10px', color: '#cbd5e1', fontSize: '10px' }}>
@@ -5377,7 +5465,8 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
                     ))}
                   </div>
                 )}
-              </section>}
+              </section>
+              </SaasModuleAccess>
             </>
           )}
 
@@ -5390,8 +5479,8 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
                   <th style={{ padding: '6px' }}>Barbero Asignado</th>
                   <th style={{ padding: '6px' }}>Servicio</th>
                   <th style={{ padding: '6px' }}>Estado</th>
-                  {!isBasicMode && <th style={{ padding: '6px' }}>Historial reciente</th>}
-                  {!isBasicMode && <th style={{ padding: '6px' }}>Pago</th>}
+                  {getSaasModuleState(tenantModules, 'dailyClosing') === 'active' && <th style={{ padding: '6px' }}>Historial reciente</th>}
+                  {getSaasModuleState(tenantModules, 'dailyClosing') === 'active' && <th style={{ padding: '6px' }}>Pago</th>}
                   <th style={{ padding: '6px', textAlign: 'right' }}>Acciones</th>
                 </tr>
               </thead>
@@ -5404,8 +5493,8 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
                     <td style={{ padding: '6px', color: '#fbbf24' }}>{c.barbero}</td>
                     <td style={{ padding: '6px' }}>{c.servicio}</td>
                     <td style={{ padding: '6px' }}><span style={{ color: c.estado === 'cancelada' ? '#fca5a5' : c.estado === 'completada' ? '#34d399' : '#fbbf24', fontWeight: 'bold' }}>{c.estado}</span></td>
-                    {!isBasicMode && <td style={{ padding: '6px', fontSize: '9px' }}>{history ? `${history.completed} completadas · ${history.cancelled} anuladas` : 'Sin historial nominativo'}</td>}
-                    {!isBasicMode && <td style={{ padding: '6px' }}>${(c.precio || 0).toLocaleString()} ({c.metodoPago || 'efectivo'})</td>}
+                    {getSaasModuleState(tenantModules, 'dailyClosing') === 'active' && <td style={{ padding: '6px', fontSize: '9px' }}>{history ? `${history.completed} completadas · ${history.cancelled} anuladas` : 'Sin historial nominativo'}</td>}
+                    {getSaasModuleState(tenantModules, 'dailyClosing') === 'active' && <td style={{ padding: '6px' }}>${(c.precio || 0).toLocaleString()} ({c.metodoPago || 'efectivo'})</td>}
                     <td style={{ padding: '6px', textAlign: 'right', display: 'flex', gap: '4px', justifyContent: 'flex-end' }}>
                       {c.estado !== 'completada' && c.estado !== 'cancelada' && (
                         <button type="button" onClick={() => setCitaAReasignar(c)} style={{ padding: '4px 8px', backgroundColor: '#3b82f6', color: '#fff', border: 'none', borderRadius: '4px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>
@@ -5420,7 +5509,7 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
                   );
                 })}
                 {(isBasicMode ? citasDelDia : citasDeEstaSede).length === 0 && (
-                  <tr><td colSpan={isBasicMode ? 5 : 7} style={{ padding: '12px', color: '#94a3b8', textAlign: 'center' }}>No hay citas para mostrar.</td></tr>
+                  <tr><td colSpan={getSaasModuleState(tenantModules, 'dailyClosing') === 'active' ? 7 : 5} style={{ padding: '12px', color: '#94a3b8', textAlign: 'center' }}>No hay citas para mostrar.</td></tr>
                 )}
               </tbody>
             </table>
@@ -5498,6 +5587,7 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
       )}
 
       {tab === 'incentivos' && (
+        <SaasModuleAccess modules={tenantModules} moduleKey="barberIncentives" label="Incentivos para barberos y sillas">
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
           <div style={{ backgroundColor: '#0f172a', border: '1px solid rgba(245, 158, 11, 0.4)', padding: '16px', borderRadius: '12px' }}>
             <h3 style={{ margin: '0 0 10px 0', color: '#fbbf24', fontSize: '14px', display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -5572,6 +5662,7 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
             ))}
           </div>
         </div>
+        </SaasModuleAccess>
       )}
 
       {tab === 'barberos' && (
@@ -5673,6 +5764,7 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
       )}
 
       {tab === 'servicios' && (
+        <SaasModuleAccess modules={tenantModules} moduleKey="servicePricing" label="Servicios y precios">
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <form onSubmit={handleAgregarServicio} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '8px', backgroundColor: '#0f172a', padding: '12px', borderRadius: '10px', border: '1px solid rgba(245, 158, 11, 0.3)' }}>
             <input type="text" placeholder="Nombre nuevo corte / servicio..." value={nombreServ} onChange={(e) => setNombreServ(e.target.value)} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} required />
@@ -5694,9 +5786,11 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
             ))}
           </div>
         </div>
+        </SaasModuleAccess>
       )}
 
       {tab === 'productos' && (
+        <SaasModuleAccess modules={tenantModules} moduleKey="inventory" label="Inventario">
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
           <form onSubmit={handleAgregarProducto} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: '6px', backgroundColor: '#0f172a', padding: '10px', borderRadius: '8px', border: '1px solid rgba(245, 158, 11, 0.3)' }}>
             <input type="text" placeholder="Producto..." value={nombreProd} onChange={(e) => setNombreProd(e.target.value)} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '6px', borderRadius: '4px', fontSize: '11px' }} required />
@@ -5735,9 +5829,11 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
             </table>
           </div>
         </div>
+        </SaasModuleAccess>
       )}
 
       {tab === 'config_admin' && (
+        <SaasModuleAccess modules={tenantModules} moduleKey="scheduleSettings" label="Ajustes y tiempos">
         <div style={{ display: 'flex', flexDirection: 'column', gap: '16px', maxWidth: '520px' }}>
           <div style={{ backgroundColor: '#0f172a', border: '1px solid rgba(245, 158, 11, 0.3)', padding: '16px', borderRadius: '12px' }}>
             <h3 style={{ margin: '0 0 8px 0', color: '#fbbf24', fontSize: '15px', display: 'flex', alignItems: 'center', gap: '6px' }}>
@@ -5829,6 +5925,7 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
             </form>
           </div>}
         </div>
+        </SaasModuleAccess>
       )}
 
       {tab === 'guide' && <RoleGuide role="admin" />}
@@ -5856,7 +5953,7 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
   );
 }
 
-function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatformDeveloperConfig, onToggleTenantSelfManagement, currentTime, citas, setCitas, devConfig, setDevConfig, guardarConfiguracionPlataforma, barberos, setBarberos, tenants, setTenants, perfilesIndependientes, setPerfilesIndependientes, onSaveProfileFields, setActiveRole, setTenantVistaDesarrolladorId, setPerfilVistaDesarrolladorId, setBarberoVistaDesarrolladorId, onBeginInspection, setPlatformSettingsError, incentivos, setIncentivos, credencialesAdmin, setCredencialesAdmin, superAdminCreds, setSuperAdminCreds }) {
+function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatformDeveloperConfig, onToggleTenantSelfManagement, onToggleDeveloperAccount, currentTime, citas, setCitas, devConfig, setDevConfig, guardarConfiguracionPlataforma, barberos, setBarberos, tenants, setTenants, perfilesIndependientes, setPerfilesIndependientes, onSaveProfileFields, setActiveRole, setTenantVistaDesarrolladorId, setPerfilVistaDesarrolladorId, setBarberoVistaDesarrolladorId, onBeginInspection, setPlatformSettingsError, incentivos, setIncentivos, credencialesAdmin, setCredencialesAdmin, superAdminCreds, setSuperAdminCreds }) {
   const [nombrePlataforma, setNombrePlataforma] = useState(devConfig?.nombrePlataforma || 'GOL CUT BARBER');
   const [whatsapp, setWhatsapp] = useState(devConfig?.whatsappSoporte || '573001234567');
   const [nuevaClaveDesarrollador, setNuevaClaveDesarrollador] = useState('');
@@ -5864,6 +5961,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
   const [cleanupRunning, setCleanupRunning] = useState(false);
   const [tenantSelfManagementSavingId, setTenantSelfManagementSavingId] = useState('');
   const [tenantSelfManagementError, setTenantSelfManagementError] = useState('');
+  const [developerVisibilitySavingId, setDeveloperVisibilitySavingId] = useState('');
   const [systemSettings, setSystemSettings] = useState({
     auto_cleanup_enabled: false,
     production_shield_enabled: false,
@@ -6008,7 +6106,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
   const [newTenantMaxBarbers, setNewTenantMaxBarbers] = useState(4);
   const [newTenantPriceCop, setNewTenantPriceCop] = useState(0);
   const [newTenantShowPlanInfo, setNewTenantShowPlanInfo] = useState(false);
-  const [newTenantFeatureModules, setNewTenantFeatureModules] = useState(() => normalizeSaasModules(null, true));
+  const [newTenantFeatureModules, setNewTenantFeatureModules] = useState(() => normalizeSaasModules(null, false));
 
   const [tenantEditandoId, setTenantEditandoId] = useState(null);
   const [editTenantNombre, setEditTenantNombre] = useState('');
@@ -6024,6 +6122,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
   const [editMembershipPriceCop, setEditMembershipPriceCop] = useState(0);
   const [editMembershipShowPlanInfo, setEditMembershipShowPlanInfo] = useState(false);
   const [editMembershipFeatureModules, setEditMembershipFeatureModules] = useState(() => normalizeSaasModules(null, true));
+  const [editMembershipQuickTurnEnabled, setEditMembershipQuickTurnEnabled] = useState(false);
   const [previousMembershipConfigs, setPreviousMembershipConfigs] = useState({});
 
   const [barberoEditandoClave, setBarberoEditandoClave] = useState(null);
@@ -6047,7 +6146,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
   const [newIndependentMaxBarbers, setNewIndependentMaxBarbers] = useState(1);
   const [newIndependentPriceCop, setNewIndependentPriceCop] = useState(0);
   const [newIndependentShowPlanInfo, setNewIndependentShowPlanInfo] = useState(false);
-  const [newIndependentFeatureModules, setNewIndependentFeatureModules] = useState(() => normalizeSaasModules(null, true));
+  const [newIndependentFeatureModules, setNewIndependentFeatureModules] = useState(() => normalizeSaasModules(null, false));
   const [newIndependentSuppliesEnabled, setNewIndependentSuppliesEnabled] = useState(false);
   const [newIndependentShowChairRent, setNewIndependentShowChairRent] = useState(false);
   const [editMembershipIndependentSuppliesEnabled, setEditMembershipIndependentSuppliesEnabled] = useState(false);
@@ -6430,9 +6529,9 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     const maxBarbers = values.maxBarbers === undefined ? defaultBarberLimit : Number(values.maxBarbers);
     const priceCop = values.priceCop === undefined ? 0 : Number(values.priceCop);
     const hasQuickTurnSetting = values.quickTurnEnabled !== undefined || values.modules?.quickTurn !== undefined;
-    const quickTurnEnabled = values.modules?.quickTurn !== undefined
-      ? values.modules.quickTurn === true
-      : values.quickTurnEnabled === true;
+    const quickTurnEnabled = values.quickTurnEnabled !== undefined
+      ? values.quickTurnEnabled === true
+      : getSaasModuleState(values.modules, 'quickTurn') === 'active';
     if (!Number.isInteger(maxBarbers) || maxBarbers < 1
       || String(values.priceCop).trim() === ''
       || !Number.isFinite(priceCop) || priceCop < 0
@@ -6513,6 +6612,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     setEditMembershipPriceCop(Number(account.priceCop) || 0);
     setEditMembershipShowPlanInfo(Boolean(account.showPlanInfo));
     setEditMembershipFeatureModules(getAccountSaasModules(account));
+    setEditMembershipQuickTurnEnabled(account.quick_turn_enabled === true);
     setEditMembershipIndependentSuppliesEnabled(account.independentSuppliesEnabled === true);
   };
 
@@ -6525,6 +6625,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     setEditMembershipMaxBarbers(Number(plan.max_barbers) || (kind === 'tenant' ? 4 : 1));
     setEditMembershipPriceCop(Number(plan.price_cop) || 0);
     setEditMembershipFeatureModules(components.modules);
+    setEditMembershipQuickTurnEnabled(getSaasModuleState(components.modules, 'quickTurn') === 'active');
     setEditMembershipShowPlanInfo(true);
     if (kind === 'independent') {
       setEditMembershipIndependentSuppliesEnabled(components.suppliesEnabled);
@@ -6539,6 +6640,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       showPlanInfo: Boolean(account.showPlanInfo),
       uiMode: account.uiMode === 'basic' ? 'basic' : 'full',
       modules: getAccountSaasModules(account),
+      quickTurnEnabled: account.quick_turn_enabled === true,
       planId: account.saasPlanId || '',
       planName: account.membershipPlanName || '',
       ...(kind === 'independent' ? {
@@ -6552,6 +6654,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       showPlanInfo: editMembershipShowPlanInfo,
       uiMode: 'full',
       modules: editMembershipFeatureModules,
+      quickTurnEnabled: editMembershipQuickTurnEnabled,
       planId: editMembershipPlanId,
       planName: selectedPlan?.name || editMembershipPlanName,
       ...(kind === 'independent' ? {
@@ -7226,6 +7329,18 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     }
   };
 
+  const handleDeveloperAccountVisibility = async (profile, visible) => {
+    setDeveloperVisibilitySavingId(profile.id);
+    try {
+      if (!onToggleDeveloperAccount) throw new Error('No está disponible el ajuste de visibilidad de la cuenta del desarrollador.');
+      await onToggleDeveloperAccount(profile, visible);
+    } catch (error) {
+      alert(error.message || 'No se pudo guardar la visibilidad de la cuenta del desarrollador.');
+    } finally {
+      setDeveloperVisibilitySavingId('');
+    }
+  };
+
   const handleToggleAutoExpirationExempt = async (account, exempt) => {
     if (!supabaseConfigured || !supabase) throw new Error('Conecta Supabase para guardar la exención.');
     const table = account.kind === 'tenant' ? 'tenants' : 'booking_entities';
@@ -7536,7 +7651,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       priceCop: Number(newTenantPriceCop),
       showPlanInfo: Boolean(newTenantShowPlanInfo),
       uiMode: 'full',
-      modules: newTenantFeatureModules,
+      modules: normalizeSaasModules(newTenantFeatureModules, false),
       saasPlanId: newTenantSaasPlanId,
       saasPlanName: saasPlans.find(plan => String(plan.id) === String(newTenantSaasPlanId))?.name || ''
     };
@@ -7581,7 +7696,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       isIndefinite,
       diasRestantes: isIndefinite ? null : subscriptionDays,
       app_settings: { saasMembership: membership },
-      quick_turn_enabled: membership.modules.quickTurn,
+      quick_turn_enabled: getSaasModuleState(membership.modules, 'quickTurn') === 'active',
       createdAt: createdAt.toISOString(),
       whatsappContacto: nuevoWpBarberia.trim() || '573001234567',
       usernameAdmin: nuevoUserTenant.trim().toLowerCase(),
@@ -7608,7 +7723,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     setNewTenantMaxBarbers(4);
     setNewTenantPriceCop(0);
     setNewTenantShowPlanInfo(false);
-    setNewTenantFeatureModules(normalizeSaasModules(null, true));
+    setNewTenantFeatureModules(normalizeSaasModules(null, false));
     alert(supabaseConfigured
       ? `¡Barbería "${nuevaSede.nombreBarberia}" creada! El administrador ingresará con su correo y contraseña de Supabase.`
       : `¡Barbería "${nuevaSede.nombreBarberia}" creada con éxito!`);
@@ -7736,7 +7851,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       priceCop: Number(newIndependentPriceCop),
       showPlanInfo: Boolean(newIndependentShowPlanInfo),
       uiMode: 'full',
-      modules: newIndependentFeatureModules,
+      modules: normalizeSaasModules(newIndependentFeatureModules, false),
       saasPlanId: newIndependentSaasPlanId,
       saasPlanName: saasPlans.find(plan => String(plan.id) === String(newIndependentSaasPlanId))?.name || '',
       independentSuppliesEnabled: newIndependentSuppliesEnabled
@@ -7802,7 +7917,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
         },
         saasMembership: membership
       },
-      quick_turn_enabled: membership.modules.quickTurn,
+      quick_turn_enabled: getSaasModuleState(membership.modules, 'quickTurn') === 'active',
       maxBarbers: membership.maxBarbers || 1,
       priceCop: membership.priceCop || 0,
       showPlanInfo: membership.showPlanInfo,
@@ -7834,7 +7949,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     setNewIndependentShowPlanInfo(false);
     setNewIndependentSuppliesEnabled(false);
     setNewIndependentShowChairRent(false);
-    setNewIndependentFeatureModules(normalizeSaasModules(null, true));
+    setNewIndependentFeatureModules(normalizeSaasModules(null, false));
     alert(supabaseConfigured
       ? `¡Perfil independiente creado! Ya puede ingresar con su correo y contraseña de Supabase.${chairRentPreferenceWarning ? ` ${chairRentPreferenceWarning}` : ''}`
       : `¡Perfil independiente creado exitosamente!${chairRentPreferenceWarning ? ` ${chairRentPreferenceWarning}` : ''}`);
@@ -8605,41 +8720,39 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
         <p style={{ margin: '0 0 10px', color: '#94a3b8', fontSize: '11px' }}>Solo el Desarrollador ve el catálogo completo. Las cuentas reciben únicamente su membresía asignada.</p>
         <form onSubmit={handleCreateSaasPlan} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px' }}>
           <input aria-label="Nombre del plan SaaS" value={newSaasPlan.name} onChange={event => setNewSaasPlan(current => ({ ...current, name: event.target.value }))} placeholder="Nombre (incluye Básico o Superior)" required style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
-          <select aria-label="Rol objetivo del plan" value={newSaasPlan.target_role} onChange={event => setNewSaasPlan(current => ({ ...current, target_role: event.target.value }))} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }}>
+          <select aria-label="Rol objetivo del plan" value={newSaasPlan.target_role} onChange={event => setNewSaasPlan(current => ({ ...current, target_role: event.target.value, components: null }))} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }}>
             <option value="barbershop">Barbería / sede</option>
             <option value="independent">Barbero independiente</option>
           </select>
           <input aria-label="Duración en días" type="number" min="1" max="3650" value={newSaasPlan.duration_days} onChange={event => setNewSaasPlan(current => ({ ...current, duration_days: event.target.value }))} required placeholder="Duración (días)" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
           <input aria-label="Cupo máximo de barberos del plan" type="number" min="1" value={newSaasPlan.max_barbers} onChange={event => setNewSaasPlan(current => ({ ...current, max_barbers: event.target.value }))} required placeholder="Cupo barberos" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
           <input aria-label="Precio del plan en COP" type="number" min="0" value={newSaasPlan.price_cop} onChange={event => setNewSaasPlan(current => ({ ...current, price_cop: event.target.value }))} required placeholder="Precio COP" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
-          <fieldset aria-label="Componentes del plan SaaS" style={{ gridColumn: '1 / -1', display: 'flex', flexWrap: 'wrap', gap: '10px', margin: 0, padding: '10px', border: '1px solid #475569', borderRadius: '6px', color: '#cbd5e1', fontSize: '11px' }}>
-            <legend style={{ color: '#c4b5fd', padding: '0 4px' }}>Componentes incluidos</legend>
-            <SaasModuleCheckboxes
-              modules={saasPlanComponentsForForm.modules}
-              labelSuffix="del plan"
-              onChange={modules => setNewSaasPlan(current => ({
-                ...current,
-                components: { ...saasPlanComponentsForForm, modules }
-              }))}
-            />
-            {newSaasPlan.target_role === 'independent' && (
-              <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                <input
-                  type="checkbox"
-                  aria-label="Espacio de insumos del plan"
-                  checked={saasPlanComponentsForForm.suppliesEnabled}
-                  onChange={event => setNewSaasPlan(current => ({
-                    ...current,
-                    components: {
-                      ...saasPlanComponentsForForm,
-                      suppliesEnabled: event.target.checked
-                    }
-                  }))}
-                />
-                Espacio de insumos
-              </label>
-            )}
-          </fieldset>
+          <SaasFeatureColumns
+            role={newSaasPlan.target_role}
+            labelSuffix="del plan"
+            modules={saasPlanComponentsForForm.modules}
+            onChange={modules => setNewSaasPlan(current => ({
+              ...current,
+              components: { ...saasPlanComponentsForForm, modules }
+            }))}
+          />
+          {newSaasPlan.target_role === 'independent' && (
+            <label style={{ gridColumn: '1 / -1', display: 'flex', alignItems: 'center', gap: '6px', color: '#cbd5e1', fontSize: '11px' }}>
+              <input
+                type="checkbox"
+                aria-label="Espacio de insumos del plan"
+                checked={saasPlanComponentsForForm.suppliesEnabled}
+                onChange={event => setNewSaasPlan(current => ({
+                  ...current,
+                  components: {
+                    ...saasPlanComponentsForForm,
+                    suppliesEnabled: event.target.checked
+                  }
+                }))}
+              />
+              Espacio de insumos
+            </label>
+          )}
           <button type="submit" disabled={!supabaseConfigured || saasPlanSaving} style={{ backgroundColor: '#7c3aed', color: '#fff', fontWeight: 'bold', padding: '8px', borderRadius: '6px', border: 'none', cursor: saasPlanSaving ? 'wait' : 'pointer', fontSize: '11px' }}>
             {saasPlanSaving ? 'Guardando…' : editingSaasPlanId ? 'Guardar cambios del plan' : 'Crear plan SaaS'}
           </button>
@@ -8676,9 +8789,14 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
                           <div>
                             {plan.name} · {plan.duration_days} días · cupo {plan.max_barbers} · {Number(plan.price_cop).toLocaleString('es-CO')} COP
                             <span style={{ display: 'block', marginTop: '4px', color: '#a5b4fc', fontSize: '10px' }}>
-                              Componentes: {SAAS_FEATURE_MODULES
-                                .filter(({ key }) => components.modules[key])
-                                .map(({ label }) => label)
+                              Componentes: {getSaasModulesForRole(group.role)
+                                .map(({ key, label }) => `${label}: ${
+                                  getSaasModuleState(components.modules, key) === 'active'
+                                    ? 'Activo'
+                                    : getSaasModuleState(components.modules, key) === 'locked'
+                                      ? 'Candado'
+                                      : 'Oculto'
+                                }`)
                                 .join(', ') || 'Sin módulos'}
                               {group.role === 'independent' && (components.suppliesEnabled ? ' · Espacio de insumos' : ' · Sin espacio de insumos')}
                             </span>
@@ -8718,10 +8836,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
           <label style={{ color: '#cbd5e1', fontSize: '11px' }}>Barberos incluidos<input aria-label="Barberos incluidos para sede" type="number" min="1" value={newTenantMaxBarbers} onChange={event => setNewTenantMaxBarbers(event.target.value)} style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px' }} /></label>
           <label style={{ color: '#cbd5e1', fontSize: '11px' }}>Precio acordado COP<input aria-label="Precio sede COP" type="number" min="0" value={newTenantPriceCop} onChange={event => setNewTenantPriceCop(event.target.value)} style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px' }} /></label>
           <label style={{ color: '#cbd5e1', fontSize: '11px', display: 'flex', alignItems: 'center', gap: '6px' }}><input type="checkbox" checked={newTenantShowPlanInfo} onChange={event => setNewTenantShowPlanInfo(event.target.checked)} /> Mostrar botón / opción de planes y membresía</label>
-          <fieldset aria-label="Módulos de sede nueva" style={{ gridColumn: '1 / -1', display: 'flex', flexWrap: 'wrap', gap: '10px', margin: 0, padding: '10px', border: '1px solid #475569', borderRadius: '6px', color: '#cbd5e1', fontSize: '11px' }}>
-            <legend style={{ color: '#fbbf24', padding: '0 4px' }}>Funciones habilitadas</legend>
-            <SaasModuleCheckboxes modules={newTenantFeatureModules} labelSuffix="para sede nueva" onChange={setNewTenantFeatureModules} />
-          </fieldset>
+          <SaasFeatureColumns role="barbershop" modules={newTenantFeatureModules} labelSuffix="para sede nueva" onChange={setNewTenantFeatureModules} />
           <button type="submit" style={{ backgroundColor: '#f59e0b', color: '#020617', fontWeight: 'bold', padding: '8px', borderRadius: '6px', border: 'none', cursor: 'pointer', fontSize: '11px', gridColumn: '1 / -1' }}>Registrar Barbería SaaS</button>
         </form>
       </div>
@@ -8764,6 +8879,26 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
                   <button type="button" onClick={() => toggleBloqueoDesarrolladorTenant(t.id)} style={{ backgroundColor: t.bloqueadoDesarrollador ? '#065f46' : '#7f1d1d', color: '#fff', border: 'none', padding: '5px 8px', borderRadius: '6px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>{t.bloqueadoDesarrollador ? 'Quitar bloqueo técnico' : 'Bloquear por mantenimiento'}</button>
                   {!supabaseConfigured && <button type="button" onClick={() => eliminarTenant(t.id, t.nombreBarberia)} style={{ backgroundColor: '#450a0a', color: '#f87171', border: '1px solid #ef4444', padding: '5px 8px', borderRadius: '6px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>Eliminar</button>}
                 </div>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginTop: '8px', color: '#cbd5e1', fontSize: '10px' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                  <input
+                    type="checkbox"
+                    aria-label={`Mostrar manualmente la cuenta del desarrollador para ${t.nombreBarberia}`}
+                    checked={t.app_settings?.developerAccountVisible === true}
+                    disabled={developerVisibilitySavingId === t.id}
+                    onChange={event => handleDeveloperAccountVisibility(t, event.target.checked)}
+                  />
+                  Mostrar manualmente los datos de cuenta del desarrollador
+                </label>
+                <span style={{ color: shouldShowDeveloperAccount(t, currentTime) ? '#86efac' : '#94a3b8' }}>
+                  {t.app_settings?.developerAccountVisible === true
+                    ? 'Visible por decisión del desarrollador'
+                    : shouldShowDeveloperAccount(t, currentTime)
+                      ? 'Visible automáticamente: vencimiento en 2 días o menos'
+                      : 'Oculta hasta activación manual o vencimiento próximo'}
+                </span>
               </div>
 
               <LogoUploader
@@ -8815,10 +8950,26 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
                   <label style={{ color: '#cbd5e1', fontSize: '10px' }}>Barberos incluidos<input aria-label={`Cupo de ${t.nombreBarberia}`} type="number" min="1" value={editMembershipMaxBarbers} onChange={event => setEditMembershipMaxBarbers(event.target.value)} style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '7px', borderRadius: '5px' }} /></label>
                   <label style={{ color: '#cbd5e1', fontSize: '10px' }}>Precio acordado COP<input aria-label={`Precio de ${t.nombreBarberia}`} type="number" min="0" value={editMembershipPriceCop} onChange={event => setEditMembershipPriceCop(event.target.value)} style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '7px', borderRadius: '5px' }} /></label>
                   <label style={{ color: '#cbd5e1', fontSize: '10px', display: 'flex', alignItems: 'center', gap: '6px' }}><input type="checkbox" checked={editMembershipShowPlanInfo} onChange={event => setEditMembershipShowPlanInfo(event.target.checked)} /> Mostrar botón / opción de planes y membresía</label>
-                  <fieldset aria-label={`Módulos de ${t.nombreBarberia}`} style={{ gridColumn: '1 / -1', display: 'flex', flexWrap: 'wrap', gap: '10px', margin: 0, padding: '8px', border: '1px solid #475569', borderRadius: '5px', color: '#cbd5e1', fontSize: '10px' }}>
-                    <legend style={{ color: '#c4b5fd', padding: '0 4px' }}>Funciones habilitadas</legend>
-                    <SaasModuleCheckboxes modules={editMembershipFeatureModules} labelSuffix={`de ${t.nombreBarberia}`} onChange={setEditMembershipFeatureModules} />
-                  </fieldset>
+                  <SaasFeatureColumns
+                    role="barbershop"
+                    modules={editMembershipFeatureModules}
+                    labelSuffix={`de ${t.nombreBarberia}`}
+                    onChange={(modules, key) => {
+                      setEditMembershipFeatureModules(modules);
+                      if (key === 'quickTurn') {
+                        setEditMembershipQuickTurnEnabled(getSaasModuleState(modules, 'quickTurn') === 'active');
+                      }
+                    }}
+                  />
+                  <label style={{ color: '#cbd5e1', fontSize: '10px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <input
+                      type="checkbox"
+                      aria-label={`Cobro sin cita habilitado operativamente de ${t.nombreBarberia}`}
+                      checked={editMembershipQuickTurnEnabled}
+                      onChange={event => setEditMembershipQuickTurnEnabled(event.target.checked)}
+                    />
+                    Habilitar cobros sin cita en la sede
+                  </label>
                   <button type="submit" style={{ backgroundColor: '#059669', color: '#fff', border: 0, borderRadius: '5px', padding: '7px', fontWeight: 'bold' }}>Guardar membresía</button>
                   <button type="button" onClick={() => setEditMembershipTargetId(null)} style={{ backgroundColor: '#334155', color: '#fff', border: 0, borderRadius: '5px', padding: '7px' }}>Cancelar</button>
                 </form>
@@ -8865,6 +9016,26 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
                   </button>
                   {!supabaseConfigured && <button type="button" onClick={() => eliminarPerfilIndependiente(pi.id, pi.nombreBarberia)} style={{ backgroundColor: '#450a0a', color: '#f87171', border: '1px solid #ef4444', padding: '5px 8px', borderRadius: '6px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>Eliminar</button>}
                 </div>
+              </div>
+
+              <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginTop: '8px', color: '#cbd5e1', fontSize: '10px' }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: '5px' }}>
+                  <input
+                    type="checkbox"
+                    aria-label={`Mostrar manualmente la cuenta del desarrollador para ${pi.nombreBarberia}`}
+                    checked={pi.app_settings?.developerAccountVisible === true}
+                    disabled={developerVisibilitySavingId === pi.id}
+                    onChange={event => handleDeveloperAccountVisibility(pi, event.target.checked)}
+                  />
+                  Mostrar manualmente los datos de cuenta del desarrollador
+                </label>
+                <span style={{ color: shouldShowDeveloperAccount(pi, currentTime) ? '#86efac' : '#94a3b8' }}>
+                  {pi.app_settings?.developerAccountVisible === true
+                    ? 'Visible por decisión del desarrollador'
+                    : shouldShowDeveloperAccount(pi, currentTime)
+                      ? 'Visible automáticamente: vencimiento en 2 días o menos'
+                      : 'Oculta hasta activación manual o vencimiento próximo'}
+                </span>
               </div>
 
               <section style={{ borderTop: '1px solid #1e293b', paddingTop: '8px' }}>
@@ -8929,10 +9100,26 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
                   <label style={{ color: '#cbd5e1', fontSize: '10px' }}>Barberos incluidos<input aria-label={`Cupo de ${pi.nombreBarberia}`} type="number" min="1" value={editMembershipMaxBarbers} onChange={event => setEditMembershipMaxBarbers(event.target.value)} style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '7px', borderRadius: '5px' }} /></label>
                   <label style={{ color: '#cbd5e1', fontSize: '10px' }}>Precio acordado COP<input aria-label={`Precio de ${pi.nombreBarberia}`} type="number" min="0" value={editMembershipPriceCop} onChange={event => setEditMembershipPriceCop(event.target.value)} style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '7px', borderRadius: '5px' }} /></label>
                   <label style={{ color: '#cbd5e1', fontSize: '10px', display: 'flex', alignItems: 'center', gap: '6px' }}><input type="checkbox" checked={editMembershipShowPlanInfo} onChange={event => setEditMembershipShowPlanInfo(event.target.checked)} /> Mostrar botón / opción de planes y membresía</label>
-                  <fieldset aria-label={`Módulos de ${pi.nombreBarberia}`} style={{ gridColumn: '1 / -1', display: 'flex', flexWrap: 'wrap', gap: '10px', margin: 0, padding: '8px', border: '1px solid #475569', borderRadius: '5px', color: '#cbd5e1', fontSize: '10px' }}>
-                    <legend style={{ color: '#c4b5fd', padding: '0 4px' }}>Funciones habilitadas</legend>
-                    <SaasModuleCheckboxes modules={editMembershipFeatureModules} labelSuffix={`de ${pi.nombreBarberia}`} onChange={setEditMembershipFeatureModules} />
-                  </fieldset>
+                  <SaasFeatureColumns
+                    role="independent"
+                    modules={editMembershipFeatureModules}
+                    labelSuffix={`de ${pi.nombreBarberia}`}
+                    onChange={(modules, key) => {
+                      setEditMembershipFeatureModules(modules);
+                      if (key === 'quickTurn') {
+                        setEditMembershipQuickTurnEnabled(getSaasModuleState(modules, 'quickTurn') === 'active');
+                      }
+                    }}
+                  />
+                  <label style={{ color: '#cbd5e1', fontSize: '10px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <input
+                      type="checkbox"
+                      aria-label={`Cobro sin cita habilitado operativamente de ${pi.nombreBarberia}`}
+                      checked={editMembershipQuickTurnEnabled}
+                      onChange={event => setEditMembershipQuickTurnEnabled(event.target.checked)}
+                    />
+                    Habilitar cobros sin cita en el perfil
+                  </label>
                   <label style={{ color: '#cbd5e1', fontSize: '10px', display: 'flex', alignItems: 'center', gap: '6px' }}><input aria-label={`Espacio de insumos de ${pi.nombreBarberia}`} type="checkbox" checked={editMembershipIndependentSuppliesEnabled} onChange={event => setEditMembershipIndependentSuppliesEnabled(event.target.checked)} /> Habilitar espacio de autogestión / insumos (demo)</label>
                   <button type="submit" style={{ backgroundColor: '#059669', color: '#fff', border: 0, borderRadius: '5px', padding: '7px', fontWeight: 'bold' }}>Guardar membresía</button>
                   <button type="button" onClick={() => setEditMembershipTargetId(null)} style={{ backgroundColor: '#334155', color: '#fff', border: 0, borderRadius: '5px', padding: '7px' }}>Cancelar</button>
@@ -8959,10 +9146,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
           <label style={{ color: '#cbd5e1', fontSize: '11px', display: 'flex', alignItems: 'center', gap: '6px' }}><input type="checkbox" checked={newIndependentShowPlanInfo} onChange={event => setNewIndependentShowPlanInfo(event.target.checked)} /> Mostrar botón / opción de planes y membresía</label>
           <label style={{ color: '#cbd5e1', fontSize: '11px', display: 'flex', alignItems: 'center', gap: '6px' }}><input type="checkbox" checked={newIndependentShowChairRent} onChange={event => setNewIndependentShowChairRent(event.target.checked)} /> Habilitar pago de silla / puesto</label>
           <label style={{ color: '#cbd5e1', fontSize: '11px', display: 'flex', alignItems: 'center', gap: '6px' }}><input type="checkbox" checked={newIndependentSuppliesEnabled} onChange={event => setNewIndependentSuppliesEnabled(event.target.checked)} /> Habilitar autogestión / insumos (demo)</label>
-          <fieldset aria-label="Módulos de perfil independiente nuevo" style={{ gridColumn: '1 / -1', display: 'flex', flexWrap: 'wrap', gap: '10px', margin: 0, padding: '10px', border: '1px solid #475569', borderRadius: '6px', color: '#cbd5e1', fontSize: '11px' }}>
-            <legend style={{ color: '#60a5fa', padding: '0 4px' }}>Funciones habilitadas</legend>
-            <SaasModuleCheckboxes modules={newIndependentFeatureModules} labelSuffix="para perfil independiente nuevo" onChange={setNewIndependentFeatureModules} />
-          </fieldset>
+          <SaasFeatureColumns role="independent" modules={newIndependentFeatureModules} labelSuffix="para perfil independiente nuevo" onChange={setNewIndependentFeatureModules} />
           <button type="submit" style={{ backgroundColor: '#3b82f6', color: '#fff', fontWeight: 'bold', padding: '8px', borderRadius: '6px', border: 'none', cursor: 'pointer', fontSize: '11px', gridColumn: '1 / -1' }}>Crear Perfil Independiente Nuevo</button>
         </form>
       </div>

@@ -508,6 +508,11 @@ test('developer can toggle the production shield from global accounts', () => {
 test('quick-turn options are account-specific and apply with the renewal action', async () => {
   const onRenewSubscription = jest.fn().mockResolvedValue(undefined);
   renderTable({
+    saasModuleOptions: [{
+      key: 'quickTurn',
+      label: 'Turno rápido / cobro sin cita',
+      roles: ['barbershop', 'independent']
+    }],
     independentProfiles: [{
       id: 'indep-1',
       nombreBarberia: 'Perfil Solista',
@@ -519,16 +524,16 @@ test('quick-turn options are account-specific and apply with the renewal action'
     onRenewSubscription
   });
 
-  const shopQuickTurn = screen.getByRole('checkbox', {
-    name: 'Turno rápido / sin celular para Sede Central'
+  const shopQuickTurn = screen.getByRole('combobox', {
+    name: 'Estado de Turno rápido / cobro sin cita para Sede Central'
   });
-  const independentQuickTurn = screen.getByRole('checkbox', {
-    name: 'Turno rápido / sin celular para Perfil Solista'
+  const independentQuickTurn = screen.getByRole('combobox', {
+    name: 'Estado de Turno rápido / cobro sin cita para Perfil Solista'
   });
-  expect(shopQuickTurn).not.toBeChecked();
-  expect(independentQuickTurn).not.toBeChecked();
+  expect(shopQuickTurn).toHaveValue('hidden');
+  expect(independentQuickTurn).toHaveValue('hidden');
 
-  fireEvent.click(shopQuickTurn);
+  fireEvent.change(shopQuickTurn, { target: { value: 'active' } });
   expect(onRenewSubscription).not.toHaveBeenCalled();
   const shopRow = screen.getByRole('row', { name: /Administrador de barbería/ });
   fireEvent.click(within(shopRow).getByRole('button', { name: 'Aplicar / renovar' }));
@@ -538,7 +543,7 @@ test('quick-turn options are account-specific and apply with the renewal action'
     expect.objectContaining({ quickTurnEnabled: true })
   ));
 
-  fireEvent.click(independentQuickTurn);
+  fireEvent.change(independentQuickTurn, { target: { value: 'active' } });
   const independentRow = screen.getAllByRole('row', { name: /Perfil Solista/ })
     .find(row => within(row).queryByRole('button', { name: 'Aplicar / renovar' }));
   fireEvent.click(within(independentRow).getByRole('button', { name: 'Aplicar / renovar' }));
