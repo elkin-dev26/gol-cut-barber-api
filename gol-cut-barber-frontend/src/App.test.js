@@ -107,6 +107,8 @@ test('normaliza estados antiguos y conserva estados guardados; los módulos nuev
   });
   expect(normalizeSaasModules(null, true).incomeConsolidation).toBe('hidden');
   expect(normalizeSaasModules(null, true).quickTurn).toBe('active');
+  expect(normalizeSaasModules(null, true).clientPortfolio).toBe('hidden');
+  expect(normalizeSaasModules(null, true).savingsGoals).toBe('hidden');
 });
 
 test('muestra la cuenta del desarrollador por decisión manual o dentro de los dos días de vencimiento', () => {
@@ -124,6 +126,56 @@ test('muestra la cuenta del desarrollador por decisión manual o dentro de los d
     app_settings: { developerAccountVisible: true },
     isIndefinite: true
   }, now)).toBe(true);
+  expect(shouldShowDeveloperAccount({
+    expiresAt: new Date(now + 24 * 60 * 60 * 1000).toISOString(),
+    app_settings: {
+      developerAccountVisible: false,
+      developerAccountVisibilityManuallySet: true
+    }
+  }, now)).toBe(false);
+  expect(shouldShowDeveloperAccount({
+    expiresAt: new Date(now + 24 * 60 * 60 * 1000).toISOString(),
+    app_settings: { developerAccountVisible: false }
+  }, now)).toBe(true);
+});
+
+test('la orden manual de ocultar prevalece al vencimiento próximo y permanece tras recargar', async () => {
+  const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  localStorage.setItem('gol_cut_tenants', JSON.stringify([{
+    id: 'shop-visibility',
+    nombreBarberia: 'Sede Visibilidad',
+    estadoLicencia: 'Activa',
+    expiresAt,
+    isIndefinite: false,
+    app_settings: {
+      developerAccountVisible: true,
+      developerAccountVisibilityManuallySet: true
+    }
+  }]));
+
+  const firstRender = render(<App />);
+  iniciarSesion('elkin-dev26', 'elkin2026');
+  const visibilitySwitch = screen.getByRole('checkbox', {
+    name: 'Mostrar manualmente la cuenta del desarrollador para Sede Visibilidad'
+  });
+  fireEvent.click(visibilitySwitch);
+
+  await waitFor(() => {
+    expect(screen.getByText('Oculta por decisión del desarrollador')).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem('gol_cut_tenants'))[0].app_settings)
+      .toMatchObject({
+        developerAccountVisible: false,
+        developerAccountVisibilityManuallySet: true
+      });
+  });
+  firstRender.unmount();
+
+  render(<App />);
+  iniciarSesion('elkin-dev26', 'elkin2026');
+  expect(screen.getByRole('checkbox', {
+    name: 'Mostrar manualmente la cuenta del desarrollador para Sede Visibilidad'
+  })).not.toBeChecked();
+  expect(screen.getByText('Oculta por decisión del desarrollador')).toBeInTheDocument();
 });
 
 test('el desarrollador puede seleccionar los módulos incluidos en un plan SaaS', () => {
@@ -139,16 +191,24 @@ test('el desarrollador puede seleccionar los módulos incluidos en un plan SaaS'
 
   const previousMonth = screen.getByRole('combobox', { name: 'Estado de Consolidado del mes anterior del plan' });
   const shareBookingLink = screen.getByRole('combobox', { name: 'Estado de Compartir enlace por WhatsApp o Instagram del plan' });
+  const clientPortfolio = screen.getByRole('combobox', { name: 'Estado de Cartera y notas de cliente del plan' });
+  const savingsGoals = screen.getByRole('combobox', { name: 'Estado de Metas y bolsillos de ahorro del plan' });
   const supplies = screen.getByRole('checkbox', { name: 'Espacio de insumos del plan' });
   expect(previousMonth).toHaveValue('hidden');
   expect(shareBookingLink).toHaveValue('hidden');
+  expect(clientPortfolio).toHaveValue('hidden');
+  expect(savingsGoals).toHaveValue('hidden');
   expect(supplies).toBeChecked();
 
   fireEvent.change(previousMonth, { target: { value: 'locked' } });
   fireEvent.change(shareBookingLink, { target: { value: 'active' } });
+  fireEvent.change(clientPortfolio, { target: { value: 'active' } });
+  fireEvent.change(savingsGoals, { target: { value: 'locked' } });
   fireEvent.click(supplies);
   expect(previousMonth).toHaveValue('locked');
   expect(shareBookingLink).toHaveValue('active');
+  expect(clientPortfolio).toHaveValue('active');
+  expect(savingsGoals).toHaveValue('locked');
   expect(supplies).not.toBeChecked();
 
   fireEvent.change(screen.getByLabelText('Rol objetivo del plan'), {
@@ -162,6 +222,9 @@ test('el desarrollador puede seleccionar los módulos incluidos en un plan SaaS'
   })).toHaveValue('active');
   expect(screen.queryByRole('combobox', {
     name: 'Estado de Ver mis ingresos del plan'
+  })).not.toBeInTheDocument();
+  expect(screen.queryByRole('combobox', {
+    name: 'Estado de Cartera y notas de cliente del plan'
   })).not.toBeInTheDocument();
 
   fireEvent.change(screen.getByLabelText('Nombre del plan SaaS'), {
@@ -951,6 +1014,35 @@ test('muestra aviso de módulos con candado, oculta módulos ocultos y conserva 
   expect(screen.queryByText('💰 Consolidado Ganancias Hoy')).not.toBeInTheDocument();
   expect(screen.queryByText('Comparte tu agenda de reservas')).not.toBeInTheDocument();
   expect(screen.getByText(/Citas Agendadas por Clientes \(En Tiempo Real\)/)).toBeInTheDocument();
+});
+
+test('respeta activo, candado y oculto en los nuevos espacios del perfil independiente', () => {
+  localStorage.setItem('gol_cut_perfiles_independientes', JSON.stringify([{
+    id: 'independent-modules',
+    sedeId: 'independent-modules',
+    nombreBarberia: 'Perfil Modular',
+    propietario: 'Barbero Modular',
+    username: 'independiente',
+    clave: 'solo2026',
+    estadoLicencia: 'Activa',
+    isIndefinite: true,
+    serviciosPropios: [],
+    modules: {
+      clientPortfolio: 'active',
+      savingsGoals: 'locked',
+      shareBookingLink: 'hidden'
+    }
+  }]));
+
+  render(<App />);
+  iniciarSesion('independiente', 'solo2026');
+
+  expect(screen.getByRole('heading', { name: 'Cartera y notas de cliente' })).toBeInTheDocument();
+  expect(screen.getByLabelText('Nombre del cliente de la cartera')).toBeInTheDocument();
+  expect(screen.getByRole('status', { name: 'Metas y bolsillos de ahorro con candado' }))
+    .toHaveTextContent('Sube al plan Superior');
+  expect(screen.queryByLabelText('Nombre de la meta de ahorro')).not.toBeInTheDocument();
+  expect(screen.queryByText('Comparte tu agenda de reservas')).not.toBeInTheDocument();
 });
 
 test('el independiente ve el espacio de autogestión cuando el desarrollador lo habilita', () => {

@@ -130,7 +130,9 @@ beforeEach(() => {
             independentLogos: { 'shop-1': 'data:image/png;base64,logo', 'other-entity': 'private-logo' },
             independentSupplies: { 'shop-1': [{ id: 'supply-1' }], 'other-entity': [{ id: 'private-supply' }] },
             profilePhotos: { [profileId]: 'data:image/png;base64,photo', 'other-profile': 'private-photo' },
-            saasMembership: { saasPlanName: 'Perfil Independiente Superior', independentSuppliesEnabled: true }
+            saasMembership: { saasPlanName: 'Perfil Independiente Superior', independentSuppliesEnabled: true },
+            developerAccountVisible: false,
+            developerAccountVisibilityManuallySet: true
           }
         }])
       };
@@ -200,7 +202,9 @@ test('independent profiles can read their own services, logo, photo and membersh
     independentLogos: { 'shop-1': 'data:image/png;base64,logo' },
     independentSupplies: { 'shop-1': [{ id: 'supply-1' }] },
     profilePhotos: { [profileId]: 'data:image/png;base64,photo' },
-    saasMembership: { saasPlanName: 'Perfil Independiente Superior', independentSuppliesEnabled: true }
+    saasMembership: { saasPlanName: 'Perfil Independiente Superior', independentSuppliesEnabled: true },
+    developerAccountVisible: false,
+    developerAccountVisibilityManuallySet: true
   });
 });
 
@@ -252,15 +256,30 @@ test('independent profiles can save only their own logo map', async () => {
   assert.deepEqual(JSON.parse(update.options.body).settings_patch, settings);
 });
 
-test('independent profiles can persist the developer payment-account visibility preference', async () => {
+test('independent profiles can persist the explicit manual developer-account visibility preference', async () => {
   callerRole = 'independent';
-  const settings = { developerAccountVisible: false };
+  const settings = {
+    developerAccountVisible: false,
+    developerAccountVisibilityManuallySet: true
+  };
   const response = makeResponse();
   await handler(makeRequest('PATCH', { id: 'shop-1', settings }), response);
 
   assert.equal(response.statusCode, 200);
   const update = requests.find(request => request.url.includes('rpc/update_tenant_app_settings'));
   assert.deepEqual(JSON.parse(update.options.body).settings_patch, settings);
+});
+
+test('independent profiles cannot save an invalid manual visibility preference', async () => {
+  callerRole = 'independent';
+  const response = makeResponse();
+  await handler(makeRequest('PATCH', {
+    id: 'shop-1',
+    settings: { developerAccountVisibilityManuallySet: 'true' }
+  }), response);
+
+  assert.equal(response.statusCode, 403);
+  assert.equal(requests.some(request => request.url.includes('rpc/update_tenant_app_settings')), false);
 });
 
 test('independent profiles cannot save a logo for another entity', async () => {

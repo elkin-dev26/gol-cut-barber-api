@@ -98,7 +98,9 @@ export const SAAS_FEATURE_MODULES = [
   { key: 'previousMonthIncome', label: 'Consolidado del mes anterior', roles: ['independent'] },
   { key: 'totalAppointments', label: 'Atenciones totales / citas', roles: ['independent'] },
   { key: 'independentAgendaControl', label: 'Control de bloqueo de agenda', roles: ['independent'] },
-  { key: 'shareBookingLink', label: 'Compartir enlace por WhatsApp o Instagram', roles: ['independent'] }
+  { key: 'shareBookingLink', label: 'Compartir enlace por WhatsApp o Instagram', roles: ['independent'] },
+  { key: 'clientPortfolio', label: 'Cartera y notas de cliente', roles: ['independent'] },
+  { key: 'savingsGoals', label: 'Metas y bolsillos de ahorro', roles: ['independent'] }
 ];
 
 const SAAS_MODULE_STATES = ['active', 'locked', 'hidden'];
@@ -169,21 +171,30 @@ function SaasFeatureColumns({ role, modules, onChange, labelSuffix = '' }) {
   );
 }
 
-function SaasModuleAccess({ modules, moduleKey, label, children }) {
+function SaasModuleAccess({ modules, moduleKey, label, children, lockedMessage }) {
   const state = getSaasModuleState(modules, moduleKey);
   if (state === 'hidden') return null;
   if (state === 'locked') {
     return (
       <section role="status" aria-label={`${label} con candado`} style={{ padding: '12px', border: '1px solid #f59e0b', borderRadius: '8px', backgroundColor: '#451a03', color: '#fde68a', fontSize: '11px' }}>
-        <strong>{label} está bloqueado por tu plan.</strong> Sube de plan o contacta al desarrollador para activarlo.
+        <strong>{label} está bloqueado por tu plan.</strong> {lockedMessage || 'Sube de plan o contacta al desarrollador para activarlo.'}
       </section>
     );
   }
   return children || null;
 }
 
+const hasManualDeveloperAccountVisibility = account => (
+  account?.app_settings?.developerAccountVisibilityManuallySet === true
+  || account?.app_settings?.developerAccountVisible === true
+);
+
 export const shouldShowDeveloperAccount = (account, currentTime = Date.now()) => {
-  if (account?.app_settings?.developerAccountVisible === true) return true;
+  const appSettings = account?.app_settings || {};
+  if (appSettings.developerAccountVisibilityManuallySet === true) {
+    return appSettings.developerAccountVisible === true;
+  }
+  if (appSettings.developerAccountVisible === true) return true;
   if (account?.isIndefinite === true || account?.is_indefinite === true) return false;
   const expiryValue = account?.subscription_expires_at
     || account?.expiresAt
@@ -1220,23 +1231,37 @@ export default function App() {
     const tenantId = profile?.sedeId || profile?.tenantId || profile?.id;
     if (!tenantId) throw new Error('No se pudo identificar la cuenta para guardar la visibilidad de los datos de pago.');
     const currentTenant = tenants.find(item => item.id === tenantId);
-    let appSettings = {
-      ...(currentTenant?.app_settings || profile?.app_settings || {}),
-      developerAccountVisible: visible === true
+    const previousSettings = currentTenant?.app_settings || profile?.app_settings || {};
+    const visibilitySettings = {
+      developerAccountVisible: visible === true,
+      developerAccountVisibilityManuallySet: true
     };
-    if (supabaseConfigured) {
-      const result = await requestStaffApi('/api/tenants/settings', {
-        method: 'PATCH',
-        body: JSON.stringify({ id: tenantId, settings: { developerAccountVisible: visible === true } })
-      });
-      appSettings = result.settings || appSettings;
+    let appSettings = {
+      ...previousSettings,
+      ...visibilitySettings
+    };
+    const updateVisibility = settings => {
+      setTenants(current => current.map(item => item.id === tenantId
+        ? { ...item, app_settings: settings }
+        : item));
+      setPerfilesIndependientes(current => current.map(item => item.id === profile.id
+        ? { ...item, app_settings: settings }
+        : item));
+    };
+    updateVisibility(appSettings);
+    try {
+      if (supabaseConfigured) {
+        const result = await requestStaffApi('/api/tenants/settings', {
+          method: 'PATCH',
+          body: JSON.stringify({ id: tenantId, settings: visibilitySettings })
+        });
+        appSettings = { ...(result.settings || appSettings), ...visibilitySettings };
+        updateVisibility(appSettings);
+      }
+    } catch (error) {
+      updateVisibility(previousSettings);
+      throw error;
     }
-    setTenants(current => current.map(item => item.id === tenantId
-      ? { ...item, app_settings: appSettings }
-      : item));
-    setPerfilesIndependientes(current => current.map(item => item.id === profile.id
-      ? { ...item, app_settings: appSettings }
-      : item));
   }, [tenants]);
 
   const saveIndependentSupplies = useCallback(async (profile, supplies) => {
@@ -4153,9 +4178,14 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
         </section>
       </SaasModuleAccess>
 
-      {!isBasicIndependentProfile && (
+      <SaasModuleAccess
+        modules={independentModules}
+        moduleKey="clientPortfolio"
+        label="Cartera y notas de cliente"
+        lockedMessage="Sube al plan Superior o contacta al desarrollador para activarlo."
+      >
         <section style={{ backgroundColor: '#0f172a', border: '1px solid #334155', borderRadius: '10px', padding: '12px' }}>
-          <h3 style={{ margin: '0 0 8px', color: '#fbbf24', fontSize: '13px' }}>Cartera y notas de clientes</h3>
+          <h3 style={{ margin: '0 0 8px', color: '#fbbf24', fontSize: '13px' }}>Cartera y notas de cliente</h3>
           <form onSubmit={handleSaveClientNote} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '7px' }}>
             <input aria-label="Nombre del cliente de la cartera" value={newClientName} onChange={event => setNewClientName(event.target.value)} placeholder="Nombre del cliente" required style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '7px', borderRadius: '5px', fontSize: '10px' }} />
             <input aria-label="Teléfono del cliente de la cartera" value={newClientPhone} onChange={event => setNewClientPhone(event.target.value)} placeholder="Teléfono (opcional)" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '7px', borderRadius: '5px', fontSize: '10px' }} />
@@ -4172,9 +4202,14 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
             {!clientNotes.length && <span style={{ color: '#94a3b8', fontSize: '10px' }}>Aún no hay notas guardadas.</span>}
           </div>
         </section>
-      )}
+      </SaasModuleAccess>
 
-      {!isBasicIndependentProfile && (
+      <SaasModuleAccess
+        modules={independentModules}
+        moduleKey="savingsGoals"
+        label="Metas y bolsillos de ahorro"
+        lockedMessage="Sube al plan Superior o contacta al desarrollador para activarlo."
+      >
         <section style={{ backgroundColor: '#0f172a', border: '1px solid #a855f7', borderRadius: '10px', padding: '12px' }}>
           <h3 style={{ margin: '0 0 8px', color: '#d8b4fe', fontSize: '13px' }}>Metas y bolsillos de ahorro</h3>
           <form onSubmit={handleCreatePersonalGoal} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: '7px' }}>
@@ -4193,7 +4228,7 @@ function VistaBarberoIndependiente({ perfilIndependiente, setPerfilesIndependien
           </div>
           {independentProfileError && <p role="alert" style={{ color: '#fca5a5', fontSize: '10px', margin: '8px 0 0' }}>{independentProfileError}</p>}
         </section>
-      )}
+      </SaasModuleAccess>
 
       {supabaseConfigured && !isDeveloperView && (
         <section style={{ backgroundColor: '#0f172a', border: '1px solid #334155', borderRadius: '10px', padding: '12px' }}>
@@ -8893,8 +8928,10 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
                   Mostrar manualmente los datos de cuenta del desarrollador
                 </label>
                 <span style={{ color: shouldShowDeveloperAccount(t, currentTime) ? '#86efac' : '#94a3b8' }}>
-                  {t.app_settings?.developerAccountVisible === true
-                    ? 'Visible por decisión del desarrollador'
+                  {hasManualDeveloperAccountVisibility(t)
+                    ? t.app_settings?.developerAccountVisible === true
+                      ? 'Visible por decisión del desarrollador'
+                      : 'Oculta por decisión del desarrollador'
                     : shouldShowDeveloperAccount(t, currentTime)
                       ? 'Visible automáticamente: vencimiento en 2 días o menos'
                       : 'Oculta hasta activación manual o vencimiento próximo'}
@@ -9030,8 +9067,10 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
                   Mostrar manualmente los datos de cuenta del desarrollador
                 </label>
                 <span style={{ color: shouldShowDeveloperAccount(pi, currentTime) ? '#86efac' : '#94a3b8' }}>
-                  {pi.app_settings?.developerAccountVisible === true
-                    ? 'Visible por decisión del desarrollador'
+                  {hasManualDeveloperAccountVisibility(pi)
+                    ? pi.app_settings?.developerAccountVisible === true
+                      ? 'Visible por decisión del desarrollador'
+                      : 'Oculta por decisión del desarrollador'
                     : shouldShowDeveloperAccount(pi, currentTime)
                       ? 'Visible automáticamente: vencimiento en 2 días o menos'
                       : 'Oculta hasta activación manual o vencimiento próximo'}
