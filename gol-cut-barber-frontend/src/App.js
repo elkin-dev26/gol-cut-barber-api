@@ -138,6 +138,21 @@ const getSaasModulesForRole = role => SAAS_FEATURE_MODULES.filter(module => (
   module.roles.includes(role)
 ));
 
+const getSaasProfileDefaults = (profile, role) => {
+  const modules = getSaasModulesForRole(role).reduce((defaults, module) => ({
+    ...defaults,
+    [module.key]: profile === 'premium' || (profile === 'basic' && module.legacy)
+      ? 'active'
+      : 'hidden'
+  }), {});
+  return {
+    profile,
+    uiMode: profile === 'basic' ? 'basic' : 'full',
+    modules: normalizeSaasModules(modules, false),
+    suppliesEnabled: role === 'independent' && profile === 'premium'
+  };
+};
+
 function SaasFeatureColumns({ role, modules, onChange, labelSuffix = '' }) {
   const isBarbershop = role === 'barbershop';
   const safeModules = normalizeSaasModules(modules, false);
@@ -149,8 +164,8 @@ function SaasFeatureColumns({ role, modules, onChange, labelSuffix = '' }) {
           ? 'Atender citas, crear barberos y administrar sillas.'
           : 'Atender y gestionar las citas del perfil independiente.'}
       </section>
-      <fieldset aria-label={`Perfil Superior${labelSuffix ? ` ${labelSuffix}` : ''}`} style={{ display: 'grid', gap: '6px', margin: 0, padding: '9px', border: '1px solid #7c3aed', borderRadius: '6px', color: '#cbd5e1', fontSize: '10px' }}>
-        <legend style={{ color: '#c4b5fd', padding: '0 4px' }}>Perfil Superior · activa los módulos deseados</legend>
+      <fieldset aria-label={`Perfil Premium${labelSuffix ? ` ${labelSuffix}` : ''}`} style={{ display: 'grid', gap: '6px', margin: 0, padding: '9px', border: '1px solid #7c3aed', borderRadius: '6px', color: '#cbd5e1', fontSize: '10px' }}>
+        <legend style={{ color: '#c4b5fd', padding: '0 4px' }}>Perfil Premium · configura cada beneficio</legend>
         {getSaasModulesForRole(role).map(({ key, label }) => (
           <label key={key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
             <span>{label}</span>
@@ -230,27 +245,34 @@ export const getSaasPlanComponents = (plan, role) => {
     && !Array.isArray(plan.components)
     ? plan.components
     : {};
+  const profile = ['premium', 'basic', 'personal'].includes(configuredComponents.profile)
+    ? configuredComponents.profile
+    : tier === 'superior' ? 'premium' : tier === 'basic' ? 'basic' : null;
   const uiMode = typeof configuredComponents.fullInterface === 'boolean'
     ? (configuredComponents.fullInterface ? 'full' : 'basic')
-    : tier === 'basic' ? 'basic' : tier === 'superior' ? 'full' : null;
-  const modules = normalizeSaasModules(
-    configuredComponents.modules,
-    uiMode !== 'basic'
-  );
+    : profile === 'basic' ? 'basic' : profile ? 'full' : null;
+  const profileDefaults = profile ? getSaasProfileDefaults(profile, role).modules : null;
+  const modules = normalizeSaasModules(profileDefaults
+    ? { ...profileDefaults, ...configuredComponents.modules }
+    : configuredComponents.modules, uiMode !== 'basic');
   const suppliesEnabled = role === 'independent'
     && (typeof configuredComponents.suppliesEnabled === 'boolean'
       ? configuredComponents.suppliesEnabled
-      : tier === 'superior');
+      : profile === 'premium' || tier === 'superior');
 
   return {
     tier,
+    profile,
     uiMode,
     modules,
     suppliesEnabled
   };
 };
 
-const defaultSaasPlanComponents = (name, role) => {
+const defaultSaasPlanComponents = (name, role, profile) => {
+  if (['premium', 'basic', 'personal'].includes(profile)) {
+    return getSaasProfileDefaults(profile, role);
+  }
   const defaults = getSaasPlanComponents({ name }, role);
   return {
     modules: normalizeSaasModules(
@@ -6042,13 +6064,14 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
   const [newSaasPlan, setNewSaasPlan] = useState({
     name: '',
     target_role: 'barbershop',
+    profile: 'basic',
     duration_days: 30,
     max_barbers: 4,
     price_cop: 0,
     components: null
   });
   const saasPlanComponentsForForm = newSaasPlan.components
-    || defaultSaasPlanComponents(newSaasPlan.name, newSaasPlan.target_role);
+    || defaultSaasPlanComponents(newSaasPlan.name, newSaasPlan.target_role, newSaasPlan.profile);
   const platformSettingsRequest = useRef(0);
   const tenantsDeBarberia = tenants.filter(tenant => tenant.entityType !== 'independent');
   const developerSettingsProfileId = usuarioAutenticado?.id
@@ -6138,7 +6161,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
   const [nuevoPassTenant, setNuevoPassTenant] = useState('');
   const [newTenantPlan, setNewTenantPlan] = useState(defaultSubscriptionPlan);
   const [newTenantSaasPlanId, setNewTenantSaasPlanId] = useState('');
-  const [newTenantMaxBarbers, setNewTenantMaxBarbers] = useState(4);
+  const [newTenantMaxBarbers, setNewTenantMaxBarbers] = useState(1);
   const [newTenantPriceCop, setNewTenantPriceCop] = useState(0);
   const [newTenantShowPlanInfo, setNewTenantShowPlanInfo] = useState(false);
   const [newTenantFeatureModules, setNewTenantFeatureModules] = useState(() => normalizeSaasModules(null, false));
@@ -6964,6 +6987,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       setNewSaasPlan({
         name: '',
         target_role: 'barbershop',
+        profile: 'basic',
         duration_days: 30,
         max_barbers: 4,
         price_cop: 0,
@@ -6982,10 +7006,12 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     setNewSaasPlan({
       name: plan.name,
       target_role: plan.target_role,
+      profile: components.profile || 'personal',
       duration_days: plan.duration_days,
       max_barbers: plan.max_barbers,
       price_cop: plan.price_cop,
       components: {
+        profile: components.profile || 'personal',
         modules: components.modules,
         suppliesEnabled: components.suppliesEnabled
       }
@@ -6998,6 +7024,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     setNewSaasPlan({
       name: '',
       target_role: 'barbershop',
+      profile: 'basic',
       duration_days: 30,
       max_barbers: 4,
       price_cop: 0,
@@ -7659,21 +7686,34 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
 
   const handleCrearTenant = async (e) => {
     e.preventDefault();
-    if (!nuevoNombreBarberia.trim() || !nuevoDuenoBarberia.trim() || !nuevoUserTenant.trim() || !nuevoPassTenant.trim()) return;
-    if (!Number.isInteger(Number(newTenantMaxBarbers)) || Number(newTenantMaxBarbers) < 1
-      || String(newTenantPriceCop).trim() === ''
-      || !Number.isFinite(Number(newTenantPriceCop)) || Number(newTenantPriceCop) < 0
-    ) {
-      alert('El cupo debe ser un entero positivo y el precio no puede ser negativo.');
+    const email = nuevoEmailTenant.trim().toLowerCase();
+    if (!email || !nuevoPassTenant) {
+      alert('Ingresa el correo electrónico y la contraseña.');
       return;
     }
-    const subscriptionDays = Number(newTenantPlan.days);
-    if (newTenantPlan.kind !== 'indefinite'
-      && (!Number.isInteger(subscriptionDays) || subscriptionDays < 1 || subscriptionDays > 3650)
-    ) {
-      alert('Ingresa una cantidad válida de días (1–3650).');
-      return;
-    }
+    const emailName = email.split('@')[0];
+    const name = nuevoNombreBarberia.trim() || `Barbería ${emailName}`;
+    const displayName = nuevoDuenoBarberia.trim() || emailName;
+    const username = (nuevoUserTenant.trim() || emailName)
+      .toLowerCase()
+      .replace(/[^a-z0-9_.-]/g, '')
+      .slice(0, 64) || 'cuenta';
+    const maxBarbersValue = Number(newTenantMaxBarbers);
+    const maxBarbers = Number.isInteger(maxBarbersValue) && maxBarbersValue >= 1
+      ? maxBarbersValue
+      : 1;
+    const priceValue = Number(newTenantPriceCop);
+    const priceCop = String(newTenantPriceCop).trim() !== ''
+      && Number.isFinite(priceValue)
+      && priceValue >= 0
+      ? priceValue
+      : 0;
+    const requestedSubscriptionDays = Number(newTenantPlan.days);
+    const subscriptionDays = Number.isInteger(requestedSubscriptionDays)
+      && requestedSubscriptionDays >= 1
+      && requestedSubscriptionDays <= 3650
+      ? requestedSubscriptionDays
+      : 30;
 
     const id = generarCodigoUnico('sede');
     const createdAt = new Date();
@@ -7682,8 +7722,8 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       ? null
       : new Date(createdAt.getTime() + subscriptionDays * DAY_MS).toISOString();
     const membership = {
-      maxBarbers: Number(newTenantMaxBarbers),
-      priceCop: Number(newTenantPriceCop),
+      maxBarbers,
+      priceCop,
       showPlanInfo: Boolean(newTenantShowPlanInfo),
       uiMode: 'full',
       modules: normalizeSaasModules(newTenantFeatureModules, false),
@@ -7698,12 +7738,12 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
           body: JSON.stringify({
             id,
             publicCode: id,
-            name: nuevoNombreBarberia.trim(),
+            name,
             entityType: 'shop',
-            email: nuevoEmailTenant.trim(),
+            email,
             password: nuevoPassTenant,
-            username: nuevoUserTenant.trim(),
-            displayName: nuevoDuenoBarberia.trim(),
+            username: null,
+            displayName,
             subscriptionDays: isIndefinite ? null : subscriptionDays,
             isIndefinite,
             membership
@@ -7719,9 +7759,9 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     const nuevaSede = {
       id,
       codigoPublico: id,
-      nombreBarberia: nuevoNombreBarberia.trim(),
+      nombreBarberia: name,
       nombreAnterior: 'Nueva Sede (Creada por Dev)',
-      dueno: nuevoDuenoBarberia.trim(),
+      dueno: displayName,
       estadoLicencia: 'Activa',
       bloqueadoDesarrollador: false,
       agendaPausada: false,
@@ -7733,11 +7773,11 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       app_settings: { saasMembership: membership },
       quick_turn_enabled: getSaasModuleState(membership.modules, 'quickTurn') === 'active',
       createdAt: createdAt.toISOString(),
-      whatsappContacto: nuevoWpBarberia.trim() || '573001234567',
-      usernameAdmin: nuevoUserTenant.trim().toLowerCase(),
+      whatsappContacto: nuevoWpBarberia.trim(),
+      usernameAdmin: username,
       passwordAdmin: supabaseConfigured ? '' : nuevoPassTenant.trim(),
       authUserId: createdUserId,
-      maxBarbers: membership.maxBarbers || 4,
+      maxBarbers: membership.maxBarbers,
       priceCop: membership.priceCop || 0,
       showPlanInfo: membership.showPlanInfo,
       uiMode: membership.uiMode,
@@ -7755,7 +7795,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     setNuevoPassTenant('');
     setNewTenantPlan(defaultSubscriptionPlan());
     setNewTenantSaasPlanId('');
-    setNewTenantMaxBarbers(4);
+    setNewTenantMaxBarbers(1);
     setNewTenantPriceCop(0);
     setNewTenantShowPlanInfo(false);
     setNewTenantFeatureModules(normalizeSaasModules(null, false));
@@ -7859,21 +7899,34 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
 
   const handleCrearPerfilIndependienteNuevo = async (e) => {
     e.preventDefault();
-    if (!nuevoIndepNombre.trim() || !nuevoIndepPropietario.trim() || !nuevoIndepUser.trim() || !nuevoIndepPass.trim()) return;
-    if (!Number.isInteger(Number(newIndependentMaxBarbers)) || Number(newIndependentMaxBarbers) < 1
-      || String(newIndependentPriceCop).trim() === ''
-      || !Number.isFinite(Number(newIndependentPriceCop)) || Number(newIndependentPriceCop) < 0
-    ) {
-      alert('El cupo debe ser un entero positivo y el precio no puede ser negativo.');
+    const email = nuevoEmailIndep.trim().toLowerCase();
+    if (!email || !nuevoIndepPass) {
+      alert('Ingresa el correo electrónico y la contraseña.');
       return;
     }
-    const subscriptionDays = Number(newIndependentPlan.days);
-    if (newIndependentPlan.kind !== 'indefinite'
-      && (!Number.isInteger(subscriptionDays) || subscriptionDays < 1 || subscriptionDays > 3650)
-    ) {
-      alert('Ingresa una cantidad válida de días (1–3650).');
-      return;
-    }
+    const emailName = email.split('@')[0];
+    const name = nuevoIndepNombre.trim() || `Perfil de ${emailName}`;
+    const displayName = nuevoIndepPropietario.trim() || emailName;
+    const username = (nuevoIndepUser.trim() || emailName)
+      .toLowerCase()
+      .replace(/[^a-z0-9_.-]/g, '')
+      .slice(0, 64) || 'cuenta';
+    const maxBarbersValue = Number(newIndependentMaxBarbers);
+    const maxBarbers = Number.isInteger(maxBarbersValue) && maxBarbersValue >= 1
+      ? maxBarbersValue
+      : 1;
+    const priceValue = Number(newIndependentPriceCop);
+    const priceCop = String(newIndependentPriceCop).trim() !== ''
+      && Number.isFinite(priceValue)
+      && priceValue >= 0
+      ? priceValue
+      : 0;
+    const requestedSubscriptionDays = Number(newIndependentPlan.days);
+    const subscriptionDays = Number.isInteger(requestedSubscriptionDays)
+      && requestedSubscriptionDays >= 1
+      && requestedSubscriptionDays <= 3650
+      ? requestedSubscriptionDays
+      : 30;
 
     const id = generarCodigoUnico('barbero');
     const createdAt = new Date();
@@ -7882,8 +7935,8 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       ? null
       : new Date(createdAt.getTime() + subscriptionDays * DAY_MS).toISOString();
     const membership = {
-      maxBarbers: Number(newIndependentMaxBarbers),
-      priceCop: Number(newIndependentPriceCop),
+      maxBarbers,
+      priceCop,
       showPlanInfo: Boolean(newIndependentShowPlanInfo),
       uiMode: 'full',
       modules: normalizeSaasModules(newIndependentFeatureModules, false),
@@ -7899,12 +7952,12 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
           body: JSON.stringify({
             id,
             publicCode: id,
-            name: nuevoIndepNombre.trim(),
+            name,
             entityType: 'independent',
-            email: nuevoEmailIndep.trim(),
+            email,
             password: nuevoIndepPass,
-            username: nuevoIndepUser.trim(),
-            displayName: nuevoIndepPropietario.trim(),
+            username: null,
+            displayName,
             subscriptionDays: isIndefinite ? null : subscriptionDays,
             isIndefinite,
             membership
@@ -7930,12 +7983,12 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       id,
       entityId: id,
       codigoPublico: id,
-      nombreBarberia: nuevoIndepNombre.trim(),
+      nombreBarberia: name,
       nombreAnterior: 'Perfil Creado por Dev',
-      username: nuevoIndepUser.trim().toLowerCase(),
+      username,
       clave: supabaseConfigured ? '' : nuevoIndepPass.trim(),
       authUserId: createdUserId,
-      propietario: nuevoIndepPropietario.trim(),
+      propietario: displayName,
       estadoLicencia: 'Activa',
       bloqueadoDesarrollador: false,
       billingCycleDays: isIndefinite ? null : subscriptionDays,
@@ -7953,7 +8006,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
         saasMembership: membership
       },
       quick_turn_enabled: getSaasModuleState(membership.modules, 'quickTurn') === 'active',
-      maxBarbers: membership.maxBarbers || 1,
+      maxBarbers: membership.maxBarbers,
       priceCop: membership.priceCop || 0,
       showPlanInfo: membership.showPlanInfo,
       showChairRent: Boolean(newIndependentShowChairRent),
@@ -8754,10 +8807,23 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
         <h3 style={{ margin: '0 0 8px', color: '#c4b5fd', fontSize: '14px' }}>Catálogo privado de Planes SaaS y Cupos</h3>
         <p style={{ margin: '0 0 10px', color: '#94a3b8', fontSize: '11px' }}>Solo el Desarrollador ve el catálogo completo. Las cuentas reciben únicamente su membresía asignada.</p>
         <form onSubmit={handleCreateSaasPlan} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px' }}>
-          <input aria-label="Nombre del plan SaaS" value={newSaasPlan.name} onChange={event => setNewSaasPlan(current => ({ ...current, name: event.target.value }))} placeholder="Nombre (incluye Básico o Superior)" required style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
-          <select aria-label="Rol objetivo del plan" value={newSaasPlan.target_role} onChange={event => setNewSaasPlan(current => ({ ...current, target_role: event.target.value, components: null }))} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }}>
+          <input aria-label="Nombre del plan SaaS" value={newSaasPlan.name} onChange={event => setNewSaasPlan(current => ({ ...current, name: event.target.value }))} placeholder="Nombre comercial del plan" required style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
+          <select aria-label="Rol objetivo del plan" value={newSaasPlan.target_role} onChange={event => setNewSaasPlan(current => ({
+            ...current,
+            target_role: event.target.value,
+            components: getSaasProfileDefaults(current.profile, event.target.value)
+          }))} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }}>
             <option value="barbershop">Barbería / sede</option>
             <option value="independent">Barbero independiente</option>
+          </select>
+          <select aria-label="Perfil base del plan" value={newSaasPlan.profile} onChange={event => setNewSaasPlan(current => ({
+            ...current,
+            profile: event.target.value,
+            components: getSaasProfileDefaults(event.target.value, current.target_role)
+          }))} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }}>
+            <option value="premium">Perfil Premium</option>
+            <option value="basic">Perfil Básico</option>
+            <option value="personal">Perfil Personal</option>
           </select>
           <input aria-label="Duración en días" type="number" min="1" max="3650" value={newSaasPlan.duration_days} onChange={event => setNewSaasPlan(current => ({ ...current, duration_days: event.target.value }))} required placeholder="Duración (días)" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
           <input aria-label="Cupo máximo de barberos del plan" type="number" min="1" value={newSaasPlan.max_barbers} onChange={event => setNewSaasPlan(current => ({ ...current, max_barbers: event.target.value }))} required placeholder="Cupo barberos" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
@@ -8857,11 +8923,11 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
           <PlusSquare style={{ width: '16px', height: '16px' }} /> Crear Nueva Barbería / Sede SaaS (Con Credenciales de Administrador Propias)
         </h3>
         <form onSubmit={handleCrearTenant} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '8px' }}>
-          <input type="text" placeholder="Nombre de la barbería..." value={nuevoNombreBarberia} onChange={(e) => setNuevoNombreBarberia(e.target.value)} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} required />
-          <input type="text" placeholder="Propietario / Admin..." value={nuevoDuenoBarberia} onChange={(e) => setNuevoDuenoBarberia(e.target.value)} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} required />
-          <input type="text" placeholder="Usuario login admin" value={nuevoUserTenant} onChange={(e) => setNuevoUserTenant(e.target.value)} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} required />
-          {supabaseConfigured && <input type="email" placeholder="Correo de acceso del administrador" value={nuevoEmailTenant} onChange={(e) => setNuevoEmailTenant(e.target.value)} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} required />}
-          <input type="password" placeholder="Contraseña admin" value={nuevoPassTenant} onChange={(e) => setNuevoPassTenant(e.target.value)} autoComplete="new-password" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} required />
+          <input type="text" placeholder="Nombre de la barbería (opcional)" value={nuevoNombreBarberia} onChange={(e) => setNuevoNombreBarberia(e.target.value)} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
+          <input type="text" placeholder="Propietario / Admin (opcional)" value={nuevoDuenoBarberia} onChange={(e) => setNuevoDuenoBarberia(e.target.value)} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
+          {!supabaseConfigured && <input type="text" placeholder="Usuario login admin (opcional)" value={nuevoUserTenant} onChange={(e) => setNuevoUserTenant(e.target.value)} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />}
+          <input type="email" aria-label="Correo de acceso del administrador" placeholder="Correo de acceso del administrador" value={nuevoEmailTenant} onChange={(e) => setNuevoEmailTenant(e.target.value)} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} required />
+          <input type="password" placeholder="Contraseña admin" value={nuevoPassTenant} onChange={(e) => setNuevoPassTenant(e.target.value)} autoComplete="new-password" minLength={8} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} required />
           <input type="text" placeholder="WhatsApp contacto" value={nuevoWpBarberia} onChange={(e) => setNuevoWpBarberia(e.target.value)} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
           <SubscriptionPlanSelector value={newTenantPlan} onChange={setNewTenantPlan} label="Plan inicial de la sede" />
           <select aria-label="Plan SaaS para sede" value={newTenantSaasPlanId} onChange={event => applySaasPlanToForm('barbershop', event.target.value)} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }}>
@@ -9170,11 +9236,11 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
 
         <h4 style={{ margin: '0 0 8px 0', color: '#fbbf24', fontSize: '12px' }}>Crear Nuevo Perfil Independiente / Solista</h4>
         <form onSubmit={handleCrearPerfilIndependienteNuevo} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px' }}>
-          <input type="text" placeholder="Nombre de barbería..." value={nuevoIndepNombre} onChange={(e) => setNuevoIndepNombre(e.target.value)} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} required />
-          <input type="text" placeholder="Nombre propietario..." value={nuevoIndepPropietario} onChange={(e) => setNuevoIndepPropietario(e.target.value)} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} required />
-          <input type="text" placeholder="Usuario login" value={nuevoIndepUser} onChange={(e) => setNuevoIndepUser(e.target.value)} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} required />
-          {supabaseConfigured && <input type="email" placeholder="Correo de acceso (Supabase)" value={nuevoEmailIndep} onChange={(e) => setNuevoEmailIndep(e.target.value)} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} required />}
-          <input type="password" placeholder="Contraseña" value={nuevoIndepPass} onChange={(e) => setNuevoIndepPass(e.target.value)} autoComplete="new-password" style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} required />
+          <input type="text" placeholder="Nombre de barbería (opcional)" value={nuevoIndepNombre} onChange={(e) => setNuevoIndepNombre(e.target.value)} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
+          <input type="text" placeholder="Nombre propietario (opcional)" value={nuevoIndepPropietario} onChange={(e) => setNuevoIndepPropietario(e.target.value)} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />
+          {!supabaseConfigured && <input type="text" placeholder="Usuario login (opcional)" value={nuevoIndepUser} onChange={(e) => setNuevoIndepUser(e.target.value)} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} />}
+          <input type="email" aria-label="Correo de acceso independiente" placeholder="Correo de acceso (Supabase)" value={nuevoEmailIndep} onChange={(e) => setNuevoEmailIndep(e.target.value)} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} required />
+          <input type="password" placeholder="Contraseña" value={nuevoIndepPass} onChange={(e) => setNuevoIndepPass(e.target.value)} autoComplete="new-password" minLength={8} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }} required />
           <SubscriptionPlanSelector value={newIndependentPlan} onChange={setNewIndependentPlan} label="Plan inicial del independiente" />
           <select aria-label="Plan SaaS para independiente" value={newIndependentSaasPlanId} onChange={event => applySaasPlanToForm('independent', event.target.value)} style={{ backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '8px', borderRadius: '6px', fontSize: '11px' }}>
             <option value="">Plan personalizado</option>

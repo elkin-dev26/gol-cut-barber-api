@@ -48,22 +48,25 @@ test('normaliza los booleanos del perfil sin serializar el estado de autogestió
   expect(typeof profileFields.barber_self_management).toBe('boolean');
 });
 
-test('aplica módulos SaaS por rol y conserva compatibilidad de planes Básico y Superior', () => {
+test('aplica los perfiles base Premium y Básico y conserva compatibilidad con nombres existentes', () => {
   const basic = getSaasPlanComponents({ name: 'Perfil Independiente Básico' }, 'independent');
   expect(basic).toMatchObject({
     tier: 'basic',
+    profile: 'basic',
     uiMode: 'basic',
     suppliesEnabled: false
   });
-  expect(Object.values(basic.modules).every(state => state === 'hidden')).toBe(true);
+  expect(basic.modules.quickTurn).toBe('active');
+  expect(basic.modules.incomeConsolidation).toBe('hidden');
   const superior = getSaasPlanComponents({ name: 'Perfil Independiente Superior' }, 'independent');
   expect(superior).toMatchObject({
     tier: 'superior',
+    profile: 'premium',
     uiMode: 'full',
     suppliesEnabled: true
   });
   expect(superior.modules.quickTurn).toBe('active');
-  expect(superior.modules.incomeConsolidation).toBe('hidden');
+  expect(superior.modules.incomeConsolidation).toBe('active');
   expect(getSaasPlanComponents({ name: 'ADM Básico' }, 'barbershop')).toMatchObject({
     tier: 'basic',
     uiMode: 'basic',
@@ -198,7 +201,7 @@ test('el desarrollador puede seleccionar los módulos incluidos en un plan SaaS'
   expect(shareBookingLink).toHaveValue('hidden');
   expect(clientPortfolio).toHaveValue('hidden');
   expect(savingsGoals).toHaveValue('hidden');
-  expect(supplies).toBeChecked();
+  expect(supplies).not.toBeChecked();
 
   fireEvent.change(previousMonth, { target: { value: 'locked' } });
   fireEvent.change(shareBookingLink, { target: { value: 'active' } });
@@ -209,7 +212,7 @@ test('el desarrollador puede seleccionar los módulos incluidos en un plan SaaS'
   expect(shareBookingLink).toHaveValue('active');
   expect(clientPortfolio).toHaveValue('active');
   expect(savingsGoals).toHaveValue('locked');
-  expect(supplies).not.toBeChecked();
+  expect(supplies).toBeChecked();
 
   fireEvent.change(screen.getByLabelText('Rol objetivo del plan'), {
     target: { value: 'barbershop' }
@@ -237,6 +240,34 @@ test('el desarrollador puede seleccionar los módulos incluidos en un plan SaaS'
     .toHaveTextContent('crear barberos y administrar sillas');
 });
 
+test('el desarrollador puede cambiar entre perfiles SaaS y personalizar sus beneficios sin cambiar el perfil', () => {
+  render(<App />);
+  iniciarSesion('elkin-dev26', 'elkin2026');
+
+  const profile = screen.getByLabelText('Perfil base del plan');
+  const adminAsBarber = screen.getByRole('combobox', {
+    name: 'Estado de Motiladas para administrador del plan'
+  });
+  const inventory = screen.getByRole('combobox', {
+    name: 'Estado de Inventario del plan'
+  });
+
+  fireEvent.change(profile, { target: { value: 'premium' } });
+  expect(adminAsBarber).toHaveValue('active');
+  expect(inventory).toHaveValue('active');
+  fireEvent.change(inventory, { target: { value: 'hidden' } });
+  expect(profile).toHaveValue('premium');
+  expect(adminAsBarber).toHaveValue('active');
+  expect(inventory).toHaveValue('hidden');
+
+  fireEvent.change(profile, { target: { value: 'basic' } });
+  expect(adminAsBarber).toHaveValue('active');
+  expect(inventory).toHaveValue('hidden');
+  fireEvent.change(profile, { target: { value: 'personal' } });
+  expect(adminAsBarber).toHaveValue('hidden');
+  expect(inventory).toHaveValue('hidden');
+});
+
 test('crea sedes y perfiles independientes con estados modulares por defecto y configurados', async () => {
   render(<App />);
   iniciarSesion('elkin-dev26', 'elkin2026');
@@ -244,15 +275,19 @@ test('crea sedes y perfiles independientes con estados modulares por defecto y c
   fireEvent.change(screen.getByLabelText('Estado de Incentivos para barberos y sillas para sede nueva'), {
     target: { value: 'locked' }
   });
-  fireEvent.change(screen.getByPlaceholderText('Nombre de la barbería...'), { target: { value: 'Sede TriEstado' } });
-  fireEvent.change(screen.getByPlaceholderText('Propietario / Admin...'), { target: { value: 'Admin TriEstado' } });
-  fireEvent.change(screen.getByPlaceholderText('Usuario login admin'), { target: { value: 'admintriestado' } });
+  fireEvent.change(screen.getByLabelText('Correo de acceso del administrador'), { target: { value: 'sede.triestado@example.com' } });
   fireEvent.change(screen.getByPlaceholderText('Contraseña admin'), { target: { value: 'securepass' } });
+  fireEvent.change(screen.getByLabelText('Barberos incluidos para sede'), { target: { value: '' } });
+  fireEvent.change(screen.getByLabelText('Precio sede COP'), { target: { value: '' } });
   fireEvent.click(screen.getByRole('button', { name: 'Registrar Barbería SaaS' }));
 
   await waitFor(() => {
     const newTenant = JSON.parse(localStorage.getItem('gol_cut_tenants'))
-      .find(tenant => tenant.nombreBarberia === 'Sede TriEstado');
+      .find(tenant => tenant.usernameAdmin === 'sede.triestado');
+    expect(newTenant.nombreBarberia).toBe('Barbería sede.triestado');
+    expect(newTenant.dueno).toBe('sede.triestado');
+    expect(newTenant.maxBarbers).toBe(1);
+    expect(newTenant.priceCop).toBe(0);
     expect(newTenant.modules).toMatchObject({
       barberIncentives: 'locked',
       inventory: 'hidden'
@@ -262,15 +297,19 @@ test('crea sedes y perfiles independientes con estados modulares por defecto y c
   fireEvent.change(screen.getByLabelText('Estado de Compartir enlace por WhatsApp o Instagram para perfil independiente nuevo'), {
     target: { value: 'active' }
   });
-  fireEvent.change(screen.getByPlaceholderText('Nombre de barbería...'), { target: { value: 'Perfil TriEstado' } });
-  fireEvent.change(screen.getByPlaceholderText('Nombre propietario...'), { target: { value: 'Propietario TriEstado' } });
-  fireEvent.change(screen.getByPlaceholderText('Usuario login'), { target: { value: 'perfiltriestado' } });
+  fireEvent.change(screen.getByLabelText('Correo de acceso independiente'), { target: { value: 'perfiltriestado@example.com' } });
   fireEvent.change(screen.getByPlaceholderText('Contraseña'), { target: { value: 'securepass' } });
+  fireEvent.change(screen.getByLabelText('Barberos incluidos independiente'), { target: { value: '' } });
+  fireEvent.change(screen.getByLabelText('Precio independiente COP'), { target: { value: '' } });
   fireEvent.click(screen.getByRole('button', { name: 'Crear Perfil Independiente Nuevo' }));
 
   await waitFor(() => {
     const newProfile = JSON.parse(localStorage.getItem('gol_cut_perfiles_independientes'))
-      .find(profile => profile.nombreBarberia === 'Perfil TriEstado');
+      .find(profile => profile.username === 'perfiltriestado');
+    expect(newProfile.nombreBarberia).toBe('Perfil de perfiltriestado');
+    expect(newProfile.propietario).toBe('perfiltriestado');
+    expect(newProfile.maxBarbers).toBe(1);
+    expect(newProfile.priceCop).toBe(0);
     expect(newProfile.modules).toMatchObject({
       shareBookingLink: 'active',
       incomeConsolidation: 'hidden'

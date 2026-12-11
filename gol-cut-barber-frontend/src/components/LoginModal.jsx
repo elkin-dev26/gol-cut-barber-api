@@ -45,7 +45,7 @@ export default function LoginModal({ isOpen, onClose, onLoginSuccess }) {
           <div className="w-12 h-12 bg-amber-500/10 border border-amber-500/30 rounded-xl flex items-center justify-center mx-auto mb-3 text-amber-400">
             <Lock className="w-6 h-6" />
           </div>
-          <h3 className="text-xl font-bold text-amber-400">Iniciar Sesión en Gol Cut Barber</h3>
+          <h3 className="text-xl font-bold text-amber-400">Iniciar Sesión en Control Saas</h3>
           <p className="text-xs text-slate-400 mt-1">Ingrese credenciales autorizadas para acceder</p>
         </div>
 

@@ -128,6 +128,45 @@ test('creates an independent account with its selected membership and components
   ]);
 });
 
+test('creates a personal account when optional identity and SaaS pricing fields are empty', async () => {
+  const response = makeResponse();
+  await createTenant(makeRequest(validPayload({
+    name: '',
+    displayName: '',
+    username: '',
+    membership: {
+      maxBarbers: '',
+      priceCop: '',
+      showPlanInfo: false,
+      uiMode: 'custom',
+      saasPlanId: 'special-personal',
+      saasPlanName: 'Perfil Personal',
+      modules: { quickTurn: 'active', dailyClosing: 'hidden' }
+    }
+  })), response);
+
+  assert.equal(response.statusCode, 201);
+  const tenantRequest = requests.find(request => (
+    request.url.endsWith('/rest/v1/tenants') && request.options.method === 'POST'
+  ));
+  const tenant = JSON.parse(tenantRequest.options.body);
+  assert.equal(tenant.name, 'Perfil de independent');
+  assert.equal(tenant.quick_turn_enabled, true);
+  assert.deepEqual(tenant.app_settings.saasMembership, {
+    maxBarbers: 1,
+    priceCop: 0,
+    showPlanInfo: false,
+    uiMode: 'full',
+    modules: { quickTurn: 'active', dailyClosing: 'hidden' },
+    saasPlanId: 'special-personal',
+    saasPlanName: 'Perfil Personal',
+    independentSuppliesEnabled: false
+  });
+  const authRequest = requests.find(request => request.url.endsWith('/auth/v1/admin/users'));
+  assert.equal(JSON.parse(authRequest.options.body).user_metadata.display_name, 'independent');
+  assert.equal(JSON.parse(authRequest.options.body).user_metadata.username, null);
+});
+
 test('rejects independent-only components for an ADM membership before creating the tenant', async () => {
   const response = makeResponse();
   await createTenant(makeRequest(validPayload({
@@ -151,7 +190,7 @@ test('rejects independent-only components for an ADM membership before creating 
   )), false);
 });
 
-test('rejects non-boolean SaaS module settings before creating the tenant', async () => {
+test('rejects invalid SaaS module states before creating the tenant', async () => {
   const response = makeResponse();
   await createTenant(makeRequest(validPayload({
     membership: {
