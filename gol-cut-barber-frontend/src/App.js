@@ -2161,9 +2161,15 @@ export default function App() {
               <>
                 {isDeveloperInspecting && (
                   <>
-                    <span role="status" style={{ color: '#fde68a', fontSize: '10px' }}>
-                      Inspección auditada: {developerInspectionSession.targetName}
-                    </span>
+                    <div
+                      role="status"
+                      aria-label="Modo Espejo activo"
+                      style={{ display: 'flex', flexDirection: 'column', gap: '2px', padding: '6px 9px', backgroundColor: '#431407', border: '1px solid #fb923c', borderRadius: '6px' }}
+                    >
+                      <strong style={{ color: '#fdba74', fontSize: '10px' }}>MODO ESPEJO · {developerInspectionSession.targetName}</strong>
+                      <span style={{ color: '#fed7aa', fontSize: '9px' }}>Inspección auditada: {developerInspectionSession.targetName}</span>
+                      <span style={{ color: '#fff7ed', fontSize: '9px' }}>Datos conectados; no es un entorno aislado. Los cambios guardados pueden afectar datos reales.</span>
+                    </div>
                     <button
                       type="button"
                       onClick={returnToDeveloper}
@@ -8603,6 +8609,27 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
 
       <RoleGuide role="developer" />
 
+      <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', padding: '10px 12px', backgroundColor: '#1e293b', border: '1px solid #f59e0b', borderRadius: '8px' }}>
+        <button
+          type="button"
+          onClick={() => {
+            const accountsPanel = document.getElementById('developer-global-accounts');
+            if (!accountsPanel) return;
+            const accountDetails = accountsPanel.querySelector('details');
+            if (accountDetails) accountDetails.open = true;
+            if (typeof accountsPanel.scrollIntoView === 'function') {
+              accountsPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+          }}
+          style={{ backgroundColor: '#b45309', color: '#fff', border: '1px solid #fbbf24', borderRadius: '6px', padding: '8px 11px', fontSize: '11px', fontWeight: 'bold', cursor: 'pointer' }}
+        >
+          Abrir Modo Espejo
+        </button>
+        <span style={{ color: '#fde68a', fontSize: '10px' }}>
+          Elige una sede o perfil en Control Global y pulsa “Entrar”. La inspección usa los datos conectados; no es un sandbox.
+        </span>
+      </div>
+
       <details open style={{ backgroundColor: '#0f172a', border: '1px solid #3b82f6', borderRadius: '12px' }}>
         <summary style={{ padding: '12px 16px', color: '#93c5fd', fontSize: '13px', fontWeight: 'bold', cursor: 'pointer' }}>
           Cómo usar este panel y el modo espejo
@@ -8954,31 +8981,33 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       </div>}
 
       {accountEmailsError && <p role="alert" style={{ color: '#fca5a5', fontSize: '11px' }}>{accountEmailsError}</p>}
-      <DeveloperGlobalAccounts
-        tenants={tenants.map(withAccountEmail)}
-        barbers={barberos.map(withAccountEmail)}
-        independentProfiles={perfilesIndependientes.map(withAccountEmail)}
-        appointments={citas}
-        currentTime={currentTime}
-        canDelete={supabaseConfigured}
-        onRenewSubscription={handleRenewSubscription}
-        onToggleStatus={handleGlobalAccountStatus}
-        onToggleSelfManagementAccess={(account, enabled) => onToggleTenantSelfManagement(account.id, enabled)}
-        onToggleManualLock={handleManualAccountLock}
-        onToggleAutoExpirationExempt={handleToggleAutoExpirationExempt}
-        onHardDelete={handleHardDeleteAccount}
-        onViewTenant={accederTenantTiempoReal}
-        onViewIndependent={accederIndependienteTiempoReal}
-        onViewBarber={accederBarberoTiempoReal}
-        productionShieldEnabled={systemSettings.production_shield_enabled}
-        onToggleProductionShield={supabaseConfigured && !systemSettingsLoading ? handleToggleProductionShield : null}
-        shieldSaving={systemSettingsSaving}
-        shieldError={systemSettingsError}
-        saasPlans={saasPlans}
-        saasModuleOptions={SAAS_FEATURE_MODULES}
-        getPlanComponents={getSaasPlanComponents}
-        getAccountModules={getAccountSaasModules}
-      />
+      <div id="developer-global-accounts" style={{ scrollMarginTop: '80px' }}>
+        <DeveloperGlobalAccounts
+          tenants={tenants.map(withAccountEmail)}
+          barbers={barberos.map(withAccountEmail)}
+          independentProfiles={perfilesIndependientes.map(withAccountEmail)}
+          appointments={citas}
+          currentTime={currentTime}
+          canDelete={supabaseConfigured}
+          onRenewSubscription={handleRenewSubscription}
+          onToggleStatus={handleGlobalAccountStatus}
+          onToggleSelfManagementAccess={(account, enabled) => onToggleTenantSelfManagement(account.id, enabled)}
+          onToggleManualLock={handleManualAccountLock}
+          onToggleAutoExpirationExempt={handleToggleAutoExpirationExempt}
+          onHardDelete={handleHardDeleteAccount}
+          onViewTenant={accederTenantTiempoReal}
+          onViewIndependent={accederIndependienteTiempoReal}
+          onViewBarber={accederBarberoTiempoReal}
+          productionShieldEnabled={systemSettings.production_shield_enabled}
+          onToggleProductionShield={supabaseConfigured && !systemSettingsLoading ? handleToggleProductionShield : null}
+          shieldSaving={systemSettingsSaving}
+          shieldError={systemSettingsError}
+          saasPlans={saasPlans}
+          saasModuleOptions={SAAS_FEATURE_MODULES}
+          getPlanComponents={getSaasPlanComponents}
+          getAccountModules={getAccountSaasModules}
+        />
+      </div>
 
       {!supabaseConfigured && <div style={{ backgroundColor: '#0f172a', border: '1px solid #3b82f6', padding: '16px', borderRadius: '12px' }}>
         <h3 style={{ margin: '0 0 8px 0', color: '#60a5fa', fontSize: '14px', display: 'flex', alignItems: 'center', gap: '6px' }}>

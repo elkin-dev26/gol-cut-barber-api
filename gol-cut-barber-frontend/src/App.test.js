@@ -720,9 +720,15 @@ test('el desarrollador puede abrir la sede específica seleccionada para reparar
 
   render(<App />);
   iniciarSesion('elkin-dev26', 'elkin2026');
+  const globalAccountsPanel = screen.getByText('Control Global de Cuentas y Barberos').closest('details');
+  expect(globalAccountsPanel).not.toHaveAttribute('open');
+  fireEvent.click(screen.getByRole('button', { name: 'Abrir Modo Espejo' }));
+  expect(globalAccountsPanel).toHaveAttribute('open');
+
   fireEvent.click(screen.getAllByRole('button', { name: 'Entrar' })[1]);
   expect(screen.getByRole('button', { name: 'Volver a Desarrollador' })).toBeInTheDocument();
   expect(screen.getByRole('status')).toHaveTextContent(/Inspección auditada: Sede Dos/);
+  expect(screen.getByRole('status', { name: 'Modo Espejo activo' })).toHaveTextContent(/datos conectados; no es un entorno aislado/i);
   expect(JSON.parse(sessionStorage.getItem('gol_cut_developer_inspection_session'))).toMatchObject({
     originalUser: { role: 'superadmin' },
     originalRole: 'superadmin',
