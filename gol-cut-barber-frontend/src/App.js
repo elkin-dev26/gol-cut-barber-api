@@ -8603,6 +8603,26 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
 
       <RoleGuide role="developer" />
 
+      <details open style={{ backgroundColor: '#0f172a', border: '1px solid #3b82f6', borderRadius: '12px' }}>
+        <summary style={{ padding: '12px 16px', color: '#93c5fd', fontSize: '13px', fontWeight: 'bold', cursor: 'pointer' }}>
+          Cómo usar este panel y el modo espejo
+        </summary>
+        <div style={{ padding: '0 16px 14px', color: '#cbd5e1', fontSize: '11px', lineHeight: 1.6 }}>
+          <p style={{ margin: '0 0 7px' }}>
+            <strong style={{ color: '#e2e8f0' }}>Control en vivo:</strong> en “Control Global de Cuentas y Barberos” busca una sede o perfil para revisar y gestionar sus planes, vigencia y acceso. Restablece claves desde las opciones de credenciales; las claves anteriores no se pueden consultar. Usa “Copiar link directo” para compartir enlaces públicos de sedes o perfiles independientes.
+          </p>
+          <p style={{ margin: '0 0 7px' }}>
+            <strong style={{ color: '#e2e8f0' }}>Ver:</strong> abre la ficha de inspección sin entrar al panel de la cuenta. Revisa sus métricas y Novedades/Alertas, incluido el movimiento más reciente y su historial.
+          </p>
+          <p style={{ margin: '0 0 7px' }}>
+            <strong style={{ color: '#e2e8f0' }}>Modo espejo:</strong> “Entrar” muestra la experiencia de la sede o perfil seleccionado y “Volver a Desarrollador” regresa a esta consola. Es una inspección sobre la cuenta y los datos conectados, no un sandbox; cualquier cambio que guardes puede afectar producción.
+          </p>
+          <p style={{ margin: 0 }}>
+            <strong style={{ color: '#e2e8f0' }}>Antes de publicar:</strong> prueba primero en un entorno de staging separado, con URL, proyecto Supabase y cuentas de prueba propios. Valida allí planes, accesos, enlaces, “Ver” y el modo espejo; publica a producción solo después de comprobar el resultado y confirmar que la configuración de producción apunta a sus recursos reales.
+          </p>
+        </div>
+      </details>
+
       <section style={{ backgroundColor: '#0f172a', border: '1px solid #f59e0b', padding: '16px', borderRadius: '12px' }}>
         <h3 style={{ margin: '0 0 8px', color: '#fbbf24', fontSize: '14px' }}>Cobro y corte automático por vencimiento</h3>
         <p style={{ margin: '0 0 10px', color: '#cbd5e1', fontSize: '11px' }}>Control independiente de pausas de agenda, prueba de autogestión y caducidad de contraseñas.</p>
