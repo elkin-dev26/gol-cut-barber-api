@@ -16,7 +16,7 @@ const guides = {
       'Consulta tus citas asignadas, registra atenciones y justifica las anulaciones.',
       'Registra cobros y revisa tus incentivos disponibles.',
       'Activa las alertas del navegador para recibir avisos de nuevas citas.',
-      'El cambio de contraseña aparece al cumplir 90 días desde el último cambio; los datos de acceso son de solo lectura.'
+      'Puedes cambiar tu contraseña desde tu perfil; los datos de acceso son de solo lectura.'
     ]
   },
   independent: {

@@ -3207,9 +3207,6 @@ function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onE
   const [quickChargeExpanded, setQuickChargeExpanded] = useState(false);
   const [nuevaClaveBarbero, setNuevaClaveBarbero] = useState('');
   const [confirmarClaveBarbero, setConfirmarClaveBarbero] = useState('');
-  const [passwordChangedAt, setPasswordChangedAt] = useState(
-    barberoActual?.passwordChangedAt || barberoActual?.createdAt || null
-  );
   const barberProfileStorageId = barberoActual?.authUserId || barberoActual?.id;
   const [selfManagementTimer, setSelfManagementTimer] = useState(() => (
     barberoActual?.barberSelfManagement || readSelfManagementTimer(barberProfileStorageId)
@@ -3239,10 +3236,7 @@ function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onE
   const barberQuickTurnEnabled = sedeBarbero?.quick_turn_enabled === true
     && getSaasModuleState(barberModules, 'quickTurn') === 'active'
     && getSaasModuleState(barberModules, 'barberQuickTurns') === 'active';
-  const passwordChangeTimestamp = passwordChangedAt ? new Date(passwordChangedAt).getTime() : NaN;
-  const canChangeBarberPassword = Number.isFinite(passwordChangeTimestamp)
-    && Date.now() - passwordChangeTimestamp >= 90 * DAY_MS
-    && !barberoAccesoAnulado(barberoActual)
+  const canChangeBarberPassword = !barberoAccesoAnulado(barberoActual)
     && !isDeveloperView;
   const barberAccountBlocked = barberoBloqueado(barberoActual);
   const urlWhatsapp = `https://wa.me/${devConfig?.whatsappSoporte || '573001234567'}?text=${encodeURIComponent(devConfig?.mensajeRenovacion || 'Hola')}`;
@@ -3319,11 +3313,10 @@ function VistaBarbero({ barberoActual, citas, onCrearCita, onActualizarCita, onE
       return;
     }
     try {
-      const result = await requestStaffApi('/api/staff/credentials', {
+      await requestStaffApi('/api/staff/credentials', {
         method: 'PATCH',
         body: JSON.stringify({ action: 'password-updated' })
       });
-      setPasswordChangedAt(result.passwordChangedAt);
       setNuevaClaveBarbero('');
       setConfirmarClaveBarbero('');
       alert('La contraseña se actualizó correctamente.');
@@ -6185,6 +6178,8 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
 
   const [barberoEditandoClave, setBarberoEditandoClave] = useState(null);
   const [nuevaClaveBarberoDev, setNuevaClaveBarberoDev] = useState('');
+  const [barberoEditandoNombre, setBarberoEditandoNombre] = useState(null);
+  const [nuevoNombreBarberoDev, setNuevoNombreBarberoDev] = useState('');
   const [cuentaRestableciendoId, setCuentaRestableciendoId] = useState(null);
   const [nuevaClaveCuenta, setNuevaClaveCuenta] = useState('');
 
@@ -7822,11 +7817,36 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     return result.tenant;
   };
 
+  const actualizarNombrePerfilDev = async (userId, displayName) => {
+    const cleanName = displayName.trim();
+    if (!cleanName || cleanName.length > 120) {
+      throw new Error('El nombre del perfil debe tener entre 1 y 120 caracteres.');
+    }
+    await requestStaffApi('/api/staff/credentials', {
+      method: 'PATCH',
+      body: JSON.stringify({ userId, action: 'rename', displayName: cleanName })
+    });
+    setTenants(current => current.map(account => account.authUserId === userId
+      ? { ...account, dueno: cleanName }
+      : account));
+    setPerfilesIndependientes(current => current.map(account => account.authUserId === userId
+      ? { ...account, propietario: cleanName }
+      : account));
+    setBarberos(current => current.map(account => account.authUserId === userId
+      ? { ...account, nombre: cleanName }
+      : account));
+  };
+
   const handleGuardarTenantDev = async (e, id) => {
     e.preventDefault();
     let remoteTenant = null;
     if (supabaseConfigured) {
       try {
+        const tenant = tenants.find(item => item.id === id);
+        if (editTenantDueno.trim() !== (tenant?.dueno || '').trim()) {
+          if (!tenant?.authUserId) throw new Error('No se pudo identificar el perfil del administrador.');
+          await actualizarNombrePerfilDev(tenant.authUserId, editTenantDueno);
+        }
         remoteTenant = await actualizarTenantServidor(id, { name: editTenantNombre });
       } catch (error) {
         alert(error.message);
@@ -7839,7 +7859,9 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
           ...t,
           nombreAnterior: t.nombreBarberia,
           nombreBarberia: remoteTenant?.name || editTenantNombre.trim(),
-          ...(supabaseConfigured ? {} : {
+          ...(supabaseConfigured ? {
+            dueno: editTenantDueno.trim()
+          } : {
             dueno: editTenantDueno.trim(),
             usernameAdmin: editTenantUser.trim().toLowerCase(),
             passwordAdmin: editTenantPass.trim() || t.passwordAdmin,
@@ -7852,7 +7874,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     setTenants(actualizados);
     setTenantEditandoId(null);
     alert(supabaseConfigured
-      ? '¡Nombre de la barbería actualizado! Las credenciales se administran en Supabase.'
+      ? '¡Nombre de la barbería y del perfil actualizado! Las credenciales se administran en Supabase.'
       : '¡Barbería y credenciales de administrador actualizadas con éxito!');
   };
 
@@ -7869,6 +7891,11 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     let remoteTenant = null;
     if (supabaseConfigured) {
       try {
+        const profile = perfilesIndependientes.find(item => item.id === id);
+        if (editIndepPropietario.trim() !== (profile?.propietario || '').trim()) {
+          if (!profile?.authUserId) throw new Error('No se pudo identificar el perfil independiente.');
+          await actualizarNombrePerfilDev(profile.authUserId, editIndepPropietario);
+        }
         remoteTenant = await actualizarTenantServidor(id, { name: editIndepNombre });
       } catch (error) {
         alert(error.message);
@@ -7881,7 +7908,9 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
           ...pi,
           nombreAnterior: pi.nombreBarberia,
           nombreBarberia: remoteTenant?.name || editIndepNombre.trim(),
-          ...(supabaseConfigured ? {} : {
+          ...(supabaseConfigured ? {
+            propietario: editIndepPropietario.trim()
+          } : {
             propietario: editIndepPropietario.trim(),
             username: editIndepUser.trim().toLowerCase(),
             clave: editIndepClave.trim() || pi.clave
@@ -7893,8 +7922,24 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     setPerfilesIndependientes(actualizados);
     setPerfilIndepEditandoId(null);
     alert(supabaseConfigured
-      ? '¡Nombre del perfil independiente actualizado! Las credenciales se administran en Supabase.'
+      ? '¡Nombre del perfil independiente y del propietario actualizado! Las credenciales se administran en Supabase.'
       : '¡Perfil independiente actualizado con éxito!');
+  };
+
+  const handleGuardarNombreBarberoDev = async (event, barber) => {
+    event.preventDefault();
+    if (!barber.authUserId) {
+      alert('No se pudo identificar el perfil del barbero.');
+      return;
+    }
+    try {
+      await actualizarNombrePerfilDev(barber.authUserId, nuevoNombreBarberoDev);
+      setBarberoEditandoNombre(null);
+      setNuevoNombreBarberoDev('');
+      alert('El nombre del perfil se actualizó correctamente.');
+    } catch (error) {
+      alert(error.message || 'No se pudo actualizar el nombre del perfil.');
+    }
   };
 
   const handleCrearPerfilIndependienteNuevo = async (e) => {
@@ -9040,6 +9085,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
                     <input type="text" placeholder="WhatsApp" value={editTenantWp} onChange={(e) => setEditTenantWp(e.target.value)} style={{ backgroundColor: '#0f172a', color: '#fff', border: '1px solid #334155', padding: '6px', borderRadius: '4px', fontSize: '10px' }} required />
                   </>}
                   {supabaseConfigured && <p style={{ gridColumn: '1 / -1', margin: 0, color: '#94a3b8', fontSize: '10px' }}>Las credenciales de acceso se gestionan de forma segura en Supabase.</p>}
+                  {supabaseConfigured && <input type="text" aria-label="Nombre del perfil administrador" placeholder="Nombre del administrador" value={editTenantDueno} onChange={(e) => setEditTenantDueno(e.target.value)} style={{ backgroundColor: '#0f172a', color: '#fff', border: '1px solid #334155', padding: '6px', borderRadius: '4px', fontSize: '10px' }} required maxLength={120} />}
                   <div style={{ display: 'flex', gap: '4px' }}>
                     <button type="submit" style={{ flex: 1, backgroundColor: '#059669', color: '#fff', border: 'none', padding: '6px', borderRadius: '4px', fontSize: '10px', fontWeight: 'bold', cursor: 'pointer' }}>Guardar</button>
                     <button type="button" onClick={() => setTenantEditandoId(null)} style={{ backgroundColor: '#334155', color: '#fff', border: 'none', padding: '6px', borderRadius: '4px', fontSize: '10px', cursor: 'pointer' }}>Cancelar</button>
@@ -9192,6 +9238,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
                     <input type="password" placeholder="Nueva contraseña (opcional)" autoComplete="new-password" value={editIndepClave} onChange={(e) => setEditIndepClave(e.target.value)} style={{ backgroundColor: '#0f172a', color: '#fff', border: '1px solid #334155', padding: '6px', borderRadius: '4px', fontSize: '10px' }} />
                   </>}
                   {supabaseConfigured && <p style={{ gridColumn: '1 / -1', margin: 0, color: '#94a3b8', fontSize: '10px' }}>Las credenciales de acceso se gestionan de forma segura en Supabase.</p>}
+                  {supabaseConfigured && <input type="text" aria-label="Nombre del perfil independiente" placeholder="Nombre del propietario" value={editIndepPropietario} onChange={(e) => setEditIndepPropietario(e.target.value)} style={{ backgroundColor: '#0f172a', color: '#fff', border: '1px solid #334155', padding: '6px', borderRadius: '4px', fontSize: '10px' }} required maxLength={120} />}
                   <div style={{ display: 'flex', gap: '4px' }}>
                     <button type="submit" style={{ flex: 1, backgroundColor: '#059669', color: '#fff', border: 'none', padding: '6px', borderRadius: '4px', fontSize: '10px', fontWeight: 'bold', cursor: 'pointer' }}>Guardar</button>
                     <button type="button" onClick={() => setPerfilIndepEditandoId(null)} style={{ backgroundColor: '#334155', color: '#fff', border: 'none', padding: '6px', borderRadius: '4px', fontSize: '10px', cursor: 'pointer' }}>Cancelar</button>
@@ -9274,10 +9321,17 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
                 </div>
                 {supabaseConfigured && b.authUserId && <button type="button" onClick={() => { setCuentaRestableciendoId(b.authUserId); setNuevaClaveCuenta(''); }} style={{ backgroundColor: '#3b82f6', color: '#fff', border: 'none', padding: '4px 8px', borderRadius: '4px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>Restablecer clave</button>}
                 {supabaseConfigured && b.authUserId && <button type="button" onClick={() => handleCambiarAccesoCuenta(b.authUserId, b.accessDisabled ? 'activate' : 'revoke')} style={{ backgroundColor: b.accessDisabled ? '#065f46' : '#7f1d1d', color: '#fff', border: 'none', padding: '4px 8px', borderRadius: '4px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>{b.accessDisabled ? 'Habilitar acceso' : 'Anular acceso'}</button>}
+                {supabaseConfigured && b.authUserId && <button type="button" onClick={() => { setBarberoEditandoNombre(barberoEditandoNombre === b.id ? null : b.id); setNuevoNombreBarberoDev(b.nombre || ''); }} style={{ backgroundColor: '#f59e0b', color: '#020617', border: 'none', padding: '4px 8px', borderRadius: '4px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>{barberoEditandoNombre === b.id ? 'Cancelar nombre' : 'Editar nombre'}</button>}
                 {!supabaseConfigured && <button type="button" onClick={() => setBarberoEditandoClave(barberoEditandoClave === b.id ? null : b.id)} style={{ backgroundColor: '#3b82f6', color: '#fff', border: 'none', padding: '4px 8px', borderRadius: '4px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>
                   {barberoEditandoClave === b.id ? 'Cancelar' : 'Modificar Clave'}
                 </button>}
               </div>
+              {supabaseConfigured && barberoEditandoNombre === b.id && (
+                <form onSubmit={event => handleGuardarNombreBarberoDev(event, b)} style={{ display: 'flex', gap: '6px', marginTop: '4px' }}>
+                  <input type="text" aria-label={`Nuevo nombre del perfil ${b.nombre}`} value={nuevoNombreBarberoDev} onChange={event => setNuevoNombreBarberoDev(event.target.value)} required maxLength={120} style={{ flex: 1, backgroundColor: '#0f172a', color: '#fff', border: '1px solid #334155', padding: '4px', borderRadius: '4px', fontSize: '10px' }} />
+                  <button type="submit" style={{ backgroundColor: '#059669', color: '#fff', border: 'none', padding: '4px 8px', borderRadius: '4px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>Guardar nombre</button>
+                </form>
+              )}
               {b.outOfHoursPaused && <button type="button" onClick={() => handleEmergencyOutOfHoursRevert(b)} style={{ backgroundColor: '#991b1b', color: '#fff', border: '1px solid #f87171', padding: '6px 8px', borderRadius: '5px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>Reversión extrema: quitar pausa de horario</button>}
               <div style={{ borderTop: '1px solid #1e293b', paddingTop: '7px', display: 'grid', gap: '6px' }}>
                 <span style={{ color: '#93c5fd', fontSize: '10px' }}>

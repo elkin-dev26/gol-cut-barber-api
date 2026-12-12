@@ -5,7 +5,6 @@ const {
   isConfigured,
   serviceRequest
 } = require('../../lib/supabase-server');
-const { DAY_MS } = require('../../lib/subscriptions');
 const { touchPasswordChangedAt, touchStaffActivity } = require('../../lib/staff-activity');
 
 const isUserId = (value) => typeof value === 'string'
@@ -21,7 +20,7 @@ module.exports = async (req, res) => {
   }
 
   try {
-    const { userId, password, action } = req.body || {};
+    const { userId, password, displayName, action } = req.body || {};
     const caller = await authenticateStaff(req, { allowInactive: action === 'activity' });
     if (!caller) return res.status(401).json({ error: 'Inicia sesión con una cuenta habilitada.' });
 
@@ -38,12 +37,6 @@ module.exports = async (req, res) => {
       if (!['admin', 'barber', 'independent', 'developer'].includes(caller.role)) {
         return res.status(403).json({ error: 'Esta cuenta no puede cambiar su contraseña.' });
       }
-      if (caller.role === 'barber') {
-        const passwordChangedAt = Date.parse(caller.password_changed_at || caller.created_at || '');
-        if (!Number.isFinite(passwordChangedAt) || Date.now() - passwordChangedAt < 90 * DAY_MS) {
-          return res.status(403).json({ error: 'El cambio de contraseña estará disponible al cumplir 90 días.' });
-        }
-      }
       const timestamp = await touchPasswordChangedAt({
         userId: caller.id,
         entityId: caller.entity_id,
@@ -56,17 +49,36 @@ module.exports = async (req, res) => {
     if (caller.role !== 'developer') {
       return res.status(403).json({ error: 'Solo el desarrollador puede restablecer estas claves.' });
     }
-    if (!isUserId(userId) || !['reset', 'revoke', 'activate'].includes(action)) {
+    if (!isUserId(userId) || !['reset', 'revoke', 'activate', 'rename'].includes(action)) {
       return res.status(400).json({ error: 'La cuenta o la acción solicitada no es válida.' });
     }
     if (action === 'reset' && (typeof password !== 'string' || password.length < 8)) {
       return res.status(400).json({ error: 'La nueva contraseña debe tener al menos 8 caracteres.' });
     }
+    if (action === 'rename' && (
+      typeof displayName !== 'string'
+      || !displayName.trim()
+      || displayName.trim().length > 120
+    )) {
+      return res.status(400).json({ error: 'El nombre del perfil debe tener entre 1 y 120 caracteres.' });
+    }
     const profiles = await serviceRequest(
-      `user_profiles?select=id,role,entity_id&id=eq.${encodeURIComponent(userId)}&limit=1`
+      `user_profiles?select=id,role,entity_id,display_name&id=eq.${encodeURIComponent(userId)}&limit=1`
     );
     if (!profiles?.[0] || profiles[0].role === 'developer') {
       return res.status(404).json({ error: 'No se encontró una cuenta que pueda ser restablecida.' });
+    }
+
+    if (action === 'rename') {
+      const updatedProfiles = await serviceRequest(`user_profiles?id=eq.${encodeURIComponent(userId)}`, {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation', ...auditActorHeaders(caller) },
+        body: JSON.stringify({ display_name: displayName.trim() })
+      });
+      if (!updatedProfiles?.[0]) {
+        return res.status(404).json({ error: 'No se encontró el perfil que se desea actualizar.' });
+      }
+      return res.status(200).json({ userId, displayName: updatedProfiles[0].display_name });
     }
 
     const authPayload = action === 'reset'
