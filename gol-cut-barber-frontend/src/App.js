@@ -2504,7 +2504,49 @@ function CodigoBusqueda({ codigo }) {
         {copiado ? 'Copiado' : 'Copiar'}
       </button>
       {copiado && <span role="status" style={{ color: '#34d399', fontSize: '10px' }}>Código copiado.</span>}
+      <DirectBookingLinkButton codigo={codigo} />
     </div>
+  );
+}
+
+function DirectBookingLinkButton({ codigo }) {
+  const [copiado, setCopiado] = useState(false);
+  const timeoutRef = useRef(null);
+
+  useEffect(() => () => window.clearTimeout(timeoutRef.current), []);
+
+  const copiarLink = async () => {
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error('El navegador no permite copiar al portapapeles. Selecciona y copia el enlace manualmente.');
+      }
+      const url = new URL(window.location.href);
+      url.search = '';
+      url.hash = '';
+      url.searchParams.set('sede', codigo);
+      await navigator.clipboard.writeText(url.toString());
+      setCopiado(true);
+      window.clearTimeout(timeoutRef.current);
+      timeoutRef.current = window.setTimeout(() => setCopiado(false), 2000);
+    } catch (error) {
+      alert(error.message || 'No se pudo copiar el enlace directo.');
+    }
+  };
+
+  if (!codigo) return null;
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={copiarLink}
+        aria-label={`Copiar link directo ${codigo}`}
+        style={{ backgroundColor: '#334155', color: '#fff', border: 'none', borderRadius: '5px', padding: '5px 8px', fontSize: '10px', fontWeight: 'bold', cursor: 'pointer' }}
+      >
+        Copiar link directo
+      </button>
+      {copiado && <span role="status" style={{ color: '#34d399', fontSize: '10px' }}>Link copiado</span>}
+    </>
   );
 }
 
@@ -2679,7 +2721,10 @@ function VistaCliente({ barberos, tenants, perfilesIndependientes, servicios, ci
   const [modo, setModo] = useState('programada');
   const [nombre, setNombre] = useState('');
   const [fechaNac, setFechaNac] = useState('');
-  const [codigoBusqueda, setCodigoBusqueda] = useState(() => new URLSearchParams(window.location.search).get('codigo') || '');
+  const [codigoBusqueda, setCodigoBusqueda] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('sede') || params.get('codigo') || '';
+  });
   const [errorCodigo, setErrorCodigo] = useState('');
   const [errorReserva, setErrorReserva] = useState('');
   const [guardandoReserva, setGuardandoReserva] = useState(false);
@@ -2786,7 +2831,8 @@ function VistaCliente({ barberos, tenants, perfilesIndependientes, servicios, ci
   };
 
   useEffect(() => {
-    const codigoInicial = new URLSearchParams(window.location.search).get('codigo');
+    const params = new URLSearchParams(window.location.search);
+    const codigoInicial = params.get('sede') || params.get('codigo');
     if (!codigoInicial) return;
     const codigo = codigoInicial.trim().toLowerCase();
     if (supabaseConfigured) {
@@ -9094,6 +9140,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
                 <div>
                   <span style={{ fontSize: '13px', color: '#fff', fontWeight: 'bold' }}>{t.nombreBarberia} ({t.dueno})</span>
                   <p style={{ fontSize: '10px', color: '#a5b4fc', margin: '2px 0 0 0' }}>Código para clientes: <strong>{t.codigoPublico || t.id}</strong></p>
+                  <DirectBookingLinkButton codigo={t.codigoPublico || t.id} />
                   <p style={{ fontSize: '10px', color: '#fbbf24', margin: '2px 0 0 0' }}>
                     {supabaseConfigured ? 'Acceso de administrador administrado por Supabase.' : <>Usuario Admin: <strong>{t.usernameAdmin || 'admin'}</strong> · La contraseña no se muestra.</>}
                   </p>
@@ -9240,6 +9287,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
                 <div>
                   <span style={{ fontSize: '13px', color: '#fff', fontWeight: 'bold' }}>⭐ {pi.nombreBarberia} ({pi.propietario})</span>
                   <p style={{ fontSize: '10px', color: '#a5b4fc', margin: '2px 0 0 0' }}>Código para clientes: <strong>{pi.codigoPublico || pi.id}</strong></p>
+                  <DirectBookingLinkButton codigo={pi.codigoPublico || pi.id} />
                   <p style={{ fontSize: '10px', color: '#fbbf24', margin: '2px 0 0 0' }}>
                     {supabaseConfigured ? 'Acceso administrado por Supabase.' : <>Usuario: <strong>{pi.username}</strong> · La contraseña no se muestra.</>} · Suscripción: {etiquetaSuscripcion(pi, currentTime)}{pi.bloqueadoDesarrollador ? ' · Bloqueo de mantenimiento activo' : ''} · {inactivoPorDias(pi, currentTime) ? 'Sin actividad ≥30 días' : 'Actividad reciente'}
                   </p>

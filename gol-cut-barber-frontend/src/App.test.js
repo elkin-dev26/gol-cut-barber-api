@@ -1,3 +1,4 @@
+import { act } from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import App, { getSaasPlanComponents, normalizeSaasModules, normalizeUserProfileFields, shouldShowDeveloperAccount } from './App';
 
@@ -11,6 +12,7 @@ beforeEach(() => {
 
 afterEach(() => {
   jest.restoreAllMocks();
+  window.history.replaceState({}, '', '/');
   if (clipboardDescriptor) {
     Object.defineProperty(navigator, 'clipboard', clipboardDescriptor);
   } else {
@@ -560,6 +562,22 @@ test('busca directamente una barbería mediante su código público', () => {
 
   expect(screen.getByText('Barbería Mijares')).toBeInTheDocument();
   expect(screen.getByText('t2')).toBeInTheDocument();
+});
+
+test('carga automáticamente la sede indicada por ?sede sin buscar el código manualmente', () => {
+  window.history.replaceState({}, '', '/?sede=t2');
+  render(<App />);
+
+  expect(screen.getByLabelText('Ingresa el código de la barbería o del barbero independiente')).toHaveValue('t2');
+  expect(screen.getByText('Barbería Mijares')).toBeInTheDocument();
+});
+
+test('carga automáticamente el perfil independiente indicado por ?codigo', () => {
+  window.history.replaceState({}, '', '/?codigo=indep_tenant');
+  render(<App />);
+
+  expect(screen.getByLabelText('Ingresa el código de la barbería o del barbero independiente')).toHaveValue('indep_tenant');
+  expect(screen.getAllByText(/Barbería Independiente \(Solista\)/).length).toBeGreaterThan(0);
 });
 
 test('pausar la agenda de una sede no afecta a las demás', () => {
@@ -1298,6 +1316,42 @@ test('el administrador ve y puede copiar el código de búsqueda de su sede', as
 
   await waitFor(() => expect(writeText).toHaveBeenCalledWith('t1'));
   await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Código copiado.'));
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Copiar link directo t1' }));
+    await Promise.resolve();
+  });
+  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(
+    `${window.location.origin}${window.location.pathname}?sede=t1`
+  ));
+  await waitFor(() => expect(screen.getByText('Link copiado')).toBeInTheDocument());
+});
+
+test('el desarrollador puede copiar enlaces directos de sedes y perfiles independientes', async () => {
+  const writeText = jest.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText }
+  });
+
+  render(<App />);
+  iniciarSesion('elkin-dev26', 'elkin2026');
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Copiar link directo t1' }));
+    await Promise.resolve();
+  });
+  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(
+    `${window.location.origin}${window.location.pathname}?sede=t1`
+  ));
+
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Copiar link directo indep_tenant' }));
+    await Promise.resolve();
+  });
+  await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(
+    `${window.location.origin}${window.location.pathname}?sede=indep_tenant`
+  ));
 });
 
 test('el perfil independiente ve y puede copiar su código de búsqueda', async () => {
