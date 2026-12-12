@@ -600,6 +600,10 @@ const cuentaBloqueada = (cuenta, now = Date.now()) => (
   || cicloDePagoVencido(cuenta, now)
   || Boolean(cuenta.autoSubscriptionLocked)
 );
+export const publicCatalogTenantIsActive = (tenant) => (
+  (typeof tenant?.license_status !== 'string' || tenant.license_status === 'active')
+  && !tenant?.developer_blocked
+);
 const barberoAccesoAnulado = (barbero) => Boolean(
   barbero?.pausado
   || barbero?.active === false
@@ -2769,14 +2773,15 @@ function VistaCliente({ barberos, tenants, perfilesIndependientes, servicios, ci
     if (!response.ok) throw new Error(result.error || 'No se encontró el establecimiento.');
 
     const tenant = result.tenant;
+    const publicTenantIsActive = publicCatalogTenantIsActive(tenant);
     setEstActual({
       id: tenant.id,
       codigoPublico: tenant.public_code,
       nombreBarberia: tenant.name,
       propietario: result.entities?.[0]?.owner_name || tenant.name,
-      estadoLicencia: tenant.license_status === 'active' ? 'Activa' : 'Pausada',
-      diasRestantes: tenant.license_status === 'active' ? 30 : 0,
-      bloqueadoDesarrollador: tenant.developer_blocked,
+      estadoLicencia: publicTenantIsActive ? 'Activa' : 'Pausada',
+      diasRestantes: publicTenantIsActive ? 30 : 0,
+      bloqueadoDesarrollador: Boolean(tenant.developer_blocked),
       agendaPausada: false,
       globalTimer: { ...TURNOS_DISPONIBLES },
       bookingBlackouts: result.bookingBlackouts || [],

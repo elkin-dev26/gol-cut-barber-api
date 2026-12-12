@@ -1,6 +1,12 @@
 import { act } from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import App, { getSaasPlanComponents, normalizeSaasModules, normalizeUserProfileFields, shouldShowDeveloperAccount } from './App';
+import App, {
+  getSaasPlanComponents,
+  normalizeSaasModules,
+  normalizeUserProfileFields,
+  publicCatalogTenantIsActive,
+  shouldShowDeveloperAccount
+} from './App';
 
 const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
 
@@ -18,6 +24,13 @@ afterEach(() => {
   } else {
     delete navigator.clipboard;
   }
+});
+
+test('el catálogo público acepta sedes activas aunque el escudo omita su estado y respeta pausas y bloqueos explícitos', () => {
+  expect(publicCatalogTenantIsActive({ id: 'shop-1' })).toBe(true);
+  expect(publicCatalogTenantIsActive({ license_status: 'active', developer_blocked: false })).toBe(true);
+  expect(publicCatalogTenantIsActive({ license_status: 'paused', developer_blocked: false })).toBe(false);
+  expect(publicCatalogTenantIsActive({ license_status: 'active', developer_blocked: true })).toBe(false);
 });
 
 const iniciarSesion = (usuario, clave) => {
