@@ -8,10 +8,12 @@ process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-service-role-key';
 const handler = require('../api/staff/credentials');
 let requests;
 let callerRole;
+let authUpdateResponse;
 
 beforeEach(() => {
   requests = [];
   callerRole = 'developer';
+  authUpdateResponse = { ok: true, status: 200, text: async () => '{}' };
   global.fetch = async (url, options = {}) => {
     requests.push({ url: String(url), options });
     if (String(url).endsWith('/auth/v1/user')) {
@@ -48,7 +50,7 @@ beforeEach(() => {
       return { ok: true, status: 200, text: async () => '[]' };
     }
     if (String(url).includes('/auth/v1/admin/users/')) {
-      return { ok: true, status: 200, text: async () => '{}' };
+      return authUpdateResponse;
     }
     throw new Error(`Unexpected mocked request: ${url}`);
   };
@@ -87,12 +89,52 @@ test('developer can reset a staff password without retrieving the old one', asyn
   const authUpdate = requests.find(request => request.url.includes('/auth/v1/admin/users/'));
   assert.equal(authUpdate.options.method, 'PUT');
   assert.deepEqual(JSON.parse(authUpdate.options.body), { password: 'a-new-secret-123' });
+  assert.equal(authUpdate.options.headers.apikey, 'test-service-role-key');
+  assert.equal(authUpdate.options.headers.Authorization, 'Bearer test-service-role-key');
   assert.ok(response.body.passwordChangedAt);
   const passwordTimestampUpdate = requests.find(request => (
     request.url.includes('/rest/v1/user_profiles?id=eq.20000000-0000-4000-8000-000000000001')
     && request.options.method === 'PATCH'
   ));
   assert.ok(JSON.parse(passwordTimestampUpdate.options.body).password_changed_at);
+});
+
+test('developer reset returns the exact Supabase Auth error', async () => {
+  authUpdateResponse = {
+    ok: false,
+    status: 422,
+    text: async () => JSON.stringify({ message: 'Password should be at least 12 characters.' })
+  };
+  const response = makeResponse();
+  await handler(makeRequest({
+    userId: '20000000-0000-4000-8000-000000000001',
+    action: 'reset',
+    password: 'a-new-secret-123'
+  }), response);
+
+  assert.equal(response.statusCode, 422);
+  assert.equal(response.body.error, 'Password should be at least 12 characters.');
+});
+
+test('developer can change a managed account email with the service role key', async () => {
+  const response = makeResponse();
+  await handler(makeRequest({
+    userId: '20000000-0000-4000-8000-000000000001',
+    action: 'change-email',
+    email: '  next@example.com '
+  }), response);
+
+  assert.equal(response.statusCode, 200);
+  assert.deepEqual(response.body, {
+    userId: '20000000-0000-4000-8000-000000000001',
+    email: 'next@example.com'
+  });
+  const authUpdate = requests.find(request => request.url.includes('/auth/v1/admin/users/'));
+  assert.equal(authUpdate.options.headers.apikey, 'test-service-role-key');
+  assert.deepEqual(JSON.parse(authUpdate.options.body), {
+    email: 'next@example.com',
+    email_confirm: true
+  });
 });
 
 test('non-developers cannot reset staff passwords', async () => {

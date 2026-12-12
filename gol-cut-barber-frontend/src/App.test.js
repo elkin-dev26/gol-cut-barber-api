@@ -317,6 +317,61 @@ test('crea sedes y perfiles independientes con estados modulares por defecto y c
   });
 });
 
+test('el desarrollador guarda perfil y beneficios SaaS para una sede y un independiente', async () => {
+  localStorage.setItem('gol_cut_tenants', JSON.stringify([{
+    id: 'shop-profile-edit',
+    nombreBarberia: 'Sede Perfil',
+    estadoLicencia: 'Activa',
+    isIndefinite: true
+  }]));
+  localStorage.setItem('gol_cut_perfiles_independientes', JSON.stringify([{
+    id: 'independent-profile-edit',
+    sedeId: 'independent-profile-edit',
+    nombreBarberia: 'Independiente Perfil',
+    propietario: 'Barbero Solo',
+    estadoLicencia: 'Activa',
+    isIndefinite: true
+  }]));
+
+  render(<App />);
+  iniciarSesion('elkin-dev26', 'elkin2026');
+
+  fireEvent.click(screen.getAllByRole('button', { name: 'Plan / interfaz' })[0]);
+  fireEvent.change(screen.getByRole('combobox', { name: 'Perfil de acceso de Sede Perfil' }), {
+    target: { value: 'basic' }
+  });
+  fireEvent.change(screen.getByRole('combobox', { name: 'Estado de Inventario de Sede Perfil' }), {
+    target: { value: 'active' }
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar membresía' }));
+
+  await waitFor(() => {
+    const savedTenant = JSON.parse(localStorage.getItem('gol_cut_tenants'))
+      .find(account => account.id === 'shop-profile-edit');
+    expect(savedTenant.app_settings.saasMembership).toMatchObject({
+      profile: 'basic',
+      uiMode: 'basic',
+      modules: { inventory: 'active' }
+    });
+  });
+
+  fireEvent.click(screen.getAllByRole('button', { name: 'Plan / interfaz' })[1]);
+  fireEvent.change(screen.getByRole('combobox', { name: 'Perfil de acceso de Independiente Perfil' }), {
+    target: { value: 'premium' }
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar membresía' }));
+
+  await waitFor(() => {
+    const savedIndependent = JSON.parse(localStorage.getItem('gol_cut_perfiles_independientes'))
+      .find(account => account.id === 'independent-profile-edit');
+    expect(savedIndependent.app_settings.saasMembership).toMatchObject({
+      profile: 'premium',
+      uiMode: 'full',
+      modules: { incomeConsolidation: 'active' }
+    });
+  });
+});
+
 test('el canje de PIN muestra solo barberías ADM y perfiles independientes', () => {
   localStorage.setItem('gol_cut_tenants', JSON.stringify([{
     id: 'shop-1',

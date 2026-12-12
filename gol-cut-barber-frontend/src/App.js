@@ -1739,6 +1739,7 @@ export default function App() {
           || '',
         showPlanInfo: tenantMembership.showPlanInfo ?? tenantEntitySettings?.show_plan_info ?? false,
         uiMode: tenantMembership.uiMode || tenantEntitySettings?.ui_mode || 'full',
+        membershipProfile: tenantMembership.profile || (tenantMembership.uiMode === 'basic' ? 'basic' : 'personal'),
         ...(tenantMembership.modules ? { modules: normalizeSaasModules(tenantMembership.modules) } : {}),
         maxBarbers: Number(tenantMembership.maxBarbers ?? tenantEntitySettings?.max_barbers) || 4,
         priceCop: Number(tenantMembership.priceCop ?? tenantEntitySettings?.price_cop) || 0,
@@ -1790,6 +1791,7 @@ export default function App() {
           },
         showPlanInfo: tenantMembership.showPlanInfo ?? entity.show_plan_info ?? false,
         uiMode: tenantMembership.uiMode || entity.ui_mode || 'full',
+        membershipProfile: tenantMembership.profile || (tenantMembership.uiMode === 'basic' ? 'basic' : 'personal'),
         ...(tenantMembership.modules ? { modules: normalizeSaasModules(tenantMembership.modules) } : {}),
         app_settings: entityTenant?.app_settings || {},
         maxBarbers: Number(tenantMembership.maxBarbers ?? entity.max_barbers) || 4,
@@ -6165,10 +6167,13 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
   const [editTenantUser, setEditTenantUser] = useState('');
   const [editTenantPass, setEditTenantPass] = useState('');
   const [editTenantWp, setEditTenantWp] = useState('');
+  const [editTenantEmail, setEditTenantEmail] = useState('');
   const [editMembershipTargetId, setEditMembershipTargetId] = useState(null);
   const [editMembershipTargetKind, setEditMembershipTargetKind] = useState(null);
   const [editMembershipPlanId, setEditMembershipPlanId] = useState('');
   const [editMembershipPlanName, setEditMembershipPlanName] = useState('');
+  const [editMembershipProfile, setEditMembershipProfile] = useState('personal');
+  const [editMembershipUiMode, setEditMembershipUiMode] = useState('full');
   const [editMembershipMaxBarbers, setEditMembershipMaxBarbers] = useState(4);
   const [editMembershipPriceCop, setEditMembershipPriceCop] = useState(0);
   const [editMembershipShowPlanInfo, setEditMembershipShowPlanInfo] = useState(false);
@@ -6180,6 +6185,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
   const [nuevaClaveBarberoDev, setNuevaClaveBarberoDev] = useState('');
   const [barberoEditandoNombre, setBarberoEditandoNombre] = useState(null);
   const [nuevoNombreBarberoDev, setNuevoNombreBarberoDev] = useState('');
+  const [nuevoCorreoBarberoDev, setNuevoCorreoBarberoDev] = useState('');
   const [cuentaRestableciendoId, setCuentaRestableciendoId] = useState(null);
   const [nuevaClaveCuenta, setNuevaClaveCuenta] = useState('');
 
@@ -6188,6 +6194,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
   const [editIndepPropietario, setEditIndepPropietario] = useState('');
   const [editIndepUser, setEditIndepUser] = useState('');
   const [editIndepClave, setEditIndepClave] = useState('');
+  const [editIndepEmail, setEditIndepEmail] = useState('');
 
   const [nuevoIndepNombre, setNuevoIndepNombre] = useState('');
   const [nuevoIndepPropietario, setNuevoIndepPropietario] = useState('');
@@ -6589,6 +6596,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       || String(values.priceCop).trim() === ''
       || !Number.isFinite(priceCop) || priceCop < 0
       || !['basic', 'full'].includes(values.uiMode)
+      || !['premium', 'basic', 'personal'].includes(values.profile)
     ) {
       throw new Error('El cupo, precio o modo de interfaz de la membresía no es válido.');
     }
@@ -6596,7 +6604,8 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       maxBarbers,
       priceCop,
       showPlanInfo: Boolean(values.showPlanInfo),
-      uiMode: 'full',
+      uiMode: values.uiMode,
+      profile: values.profile,
       modules: normalizeSaasModules(values.modules, true),
       saasPlanId: values.planId || '',
       saasPlanName: values.planName || '',
@@ -6636,6 +6645,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       ...account,
       app_settings: appSettings,
       ...membershipSettings,
+      membershipProfile: membershipSettings.profile,
       modules: membershipSettings.modules,
       membershipPlanName: membershipSettings.saasPlanName,
       ...(hasQuickTurnSetting ? { quick_turn_enabled: savedQuickTurnEnabled } : {})
@@ -6649,6 +6659,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
           ...item,
           app_settings: appSettings,
           ...membershipSettings,
+          membershipProfile: membershipSettings.profile,
           modules: membershipSettings.modules,
           ...(hasQuickTurnSetting ? { quick_turn_enabled: savedQuickTurnEnabled } : {})
         }
@@ -6661,6 +6672,8 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     setEditMembershipTargetKind(kind);
     setEditMembershipPlanId(account.saasPlanId || '');
     setEditMembershipPlanName(account.membershipPlanName || '');
+    setEditMembershipProfile(account.membershipProfile || (account.uiMode === 'basic' ? 'basic' : 'personal'));
+    setEditMembershipUiMode(account.uiMode === 'basic' ? 'basic' : 'full');
     setEditMembershipMaxBarbers(Number(account.maxBarbers) || (kind === 'tenant' ? 4 : 1));
     setEditMembershipPriceCop(Number(account.priceCop) || 0);
     setEditMembershipShowPlanInfo(Boolean(account.showPlanInfo));
@@ -6675,6 +6688,9 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     setEditMembershipPlanName(plan?.name || '');
     if (!plan) return;
     const components = getSaasPlanComponents(plan, kind === 'tenant' ? 'barbershop' : 'independent');
+    const profile = components.profile || 'personal';
+    setEditMembershipProfile(profile);
+    setEditMembershipUiMode(components.uiMode || 'full');
     setEditMembershipMaxBarbers(Number(plan.max_barbers) || (kind === 'tenant' ? 4 : 1));
     setEditMembershipPriceCop(Number(plan.price_cop) || 0);
     setEditMembershipFeatureModules(components.modules);
@@ -6685,6 +6701,17 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     }
   };
 
+  const applySaasProfileToMembershipEditor = (kind, profile) => {
+    const defaults = getSaasProfileDefaults(profile, kind === 'tenant' ? 'barbershop' : 'independent');
+    setEditMembershipProfile(profile);
+    setEditMembershipUiMode(defaults.uiMode);
+    setEditMembershipFeatureModules(defaults.modules);
+    setEditMembershipQuickTurnEnabled(getSaasModuleState(defaults.modules, 'quickTurn') === 'active');
+    if (kind === 'independent') {
+      setEditMembershipIndependentSuppliesEnabled(defaults.suppliesEnabled);
+    }
+  };
+
   const guardarEdicionMembresia = async (event, account, kind) => {
     event.preventDefault();
     const previous = {
@@ -6692,6 +6719,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       priceCop: Number(account.priceCop) || 0,
       showPlanInfo: Boolean(account.showPlanInfo),
       uiMode: account.uiMode === 'basic' ? 'basic' : 'full',
+      profile: account.membershipProfile || (account.uiMode === 'basic' ? 'basic' : 'personal'),
       modules: getAccountSaasModules(account),
       quickTurnEnabled: account.quick_turn_enabled === true,
       planId: account.saasPlanId || '',
@@ -6705,7 +6733,8 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       maxBarbers: Number(editMembershipMaxBarbers),
       priceCop: Number(editMembershipPriceCop),
       showPlanInfo: editMembershipShowPlanInfo,
-      uiMode: 'full',
+      uiMode: editMembershipUiMode,
+      profile: editMembershipProfile,
       modules: editMembershipFeatureModules,
       quickTurnEnabled: editMembershipQuickTurnEnabled,
       planId: editMembershipPlanId,
@@ -6935,6 +6964,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
         priceCop: Number(profile.priceCop) || 0,
         showPlanInfo: Boolean(profile.showPlanInfo),
         uiMode: profile.uiMode === 'basic' ? 'basic' : 'full',
+        profile: profile.membershipProfile || (profile.uiMode === 'basic' ? 'basic' : 'personal'),
         modules: getAccountSaasModules(profile),
         planId: profile.saasPlanId || '',
         planName: profile.membershipPlanName || '',
@@ -7806,6 +7836,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     setEditTenantUser(t.usernameAdmin || 'admin');
     setEditTenantPass('');
     setEditTenantWp(t.whatsappContacto);
+    setEditTenantEmail(accountEmailsByUserId[t.authUserId] || t.email || '');
   };
 
   const actualizarTenantServidor = async (id, updates) => {
@@ -7837,12 +7868,39 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       : account));
   };
 
+  const actualizarCorreoPerfilDev = async (userId, email) => {
+    const cleanEmail = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      throw new Error('Ingresa un correo de acceso válido.');
+    }
+    await requestStaffApi('/api/staff/credentials', {
+      method: 'PATCH',
+      body: JSON.stringify({ userId, action: 'change-email', email: cleanEmail })
+    });
+    setAccountEmailsByUserId(current => ({ ...current, [userId]: cleanEmail }));
+    setTenants(current => current.map(account => account.authUserId === userId
+      ? { ...account, email: cleanEmail }
+      : account));
+    setPerfilesIndependientes(current => current.map(account => account.authUserId === userId
+      ? { ...account, email: cleanEmail }
+      : account));
+    setBarberos(current => current.map(account => account.authUserId === userId
+      ? { ...account, email: cleanEmail }
+      : account));
+  };
+
   const handleGuardarTenantDev = async (e, id) => {
     e.preventDefault();
     let remoteTenant = null;
     if (supabaseConfigured) {
       try {
         const tenant = tenants.find(item => item.id === id);
+        const currentEmail = accountEmailsByUserId[tenant?.authUserId] || tenant?.email || '';
+        const nextEmail = editTenantEmail.trim().toLowerCase();
+        if (nextEmail && nextEmail !== currentEmail.toLowerCase()) {
+          if (!tenant?.authUserId) throw new Error('No se pudo identificar la cuenta del administrador.');
+          await actualizarCorreoPerfilDev(tenant.authUserId, nextEmail);
+        }
         if (editTenantDueno.trim() !== (tenant?.dueno || '').trim()) {
           if (!tenant?.authUserId) throw new Error('No se pudo identificar el perfil del administrador.');
           await actualizarNombrePerfilDev(tenant.authUserId, editTenantDueno);
@@ -7884,6 +7942,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     setEditIndepPropietario(pi.propietario);
     setEditIndepUser(pi.username);
     setEditIndepClave('');
+    setEditIndepEmail(accountEmailsByUserId[pi.authUserId] || pi.email || '');
   };
 
   const handleGuardarIndependienteDev = async (e, id) => {
@@ -7892,6 +7951,12 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     if (supabaseConfigured) {
       try {
         const profile = perfilesIndependientes.find(item => item.id === id);
+        const currentEmail = accountEmailsByUserId[profile?.authUserId] || profile?.email || '';
+        const nextEmail = editIndepEmail.trim().toLowerCase();
+        if (nextEmail && nextEmail !== currentEmail.toLowerCase()) {
+          if (!profile?.authUserId) throw new Error('No se pudo identificar la cuenta independiente.');
+          await actualizarCorreoPerfilDev(profile.authUserId, nextEmail);
+        }
         if (editIndepPropietario.trim() !== (profile?.propietario || '').trim()) {
           if (!profile?.authUserId) throw new Error('No se pudo identificar el perfil independiente.');
           await actualizarNombrePerfilDev(profile.authUserId, editIndepPropietario);
@@ -7933,9 +7998,15 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       return;
     }
     try {
+      const currentEmail = accountEmailsByUserId[barber.authUserId] || barber.email || '';
+      const nextEmail = nuevoCorreoBarberoDev.trim().toLowerCase();
+      if (nextEmail && nextEmail !== currentEmail.toLowerCase()) {
+        await actualizarCorreoPerfilDev(barber.authUserId, nextEmail);
+      }
       await actualizarNombrePerfilDev(barber.authUserId, nuevoNombreBarberoDev);
       setBarberoEditandoNombre(null);
       setNuevoNombreBarberoDev('');
+      setNuevoCorreoBarberoDev('');
       alert('El nombre del perfil se actualizó correctamente.');
     } catch (error) {
       alert(error.message || 'No se pudo actualizar el nombre del perfil.');
@@ -9000,6 +9071,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
                   <p style={{ fontSize: '10px', color: '#fbbf24', margin: '2px 0 0 0' }}>
                     {supabaseConfigured ? 'Acceso de administrador administrado por Supabase.' : <>Usuario Admin: <strong>{t.usernameAdmin || 'admin'}</strong> · La contraseña no se muestra.</>}
                   </p>
+                  {supabaseConfigured && <p style={{ fontSize: '10px', color: '#94a3b8', margin: '2px 0 0 0' }}>Correo de acceso: {accountEmailsByUserId[t.authUserId] || t.email || 'No disponible'}</p>}
                   <p style={{ fontSize: '10px', color: '#38bdf8', margin: '2px 0 0 0' }}>Suscripción: <strong>{etiquetaSuscripcion(t, currentTime)}</strong> ({t.estadoLicencia}){t.bloqueadoDesarrollador ? ' · Bloqueo de mantenimiento activo' : ''} · {inactivoPorDias(t, currentTime) ? 'Sin actividad ≥30 días' : 'Actividad reciente'}</p>
                   <p style={{ fontSize: '10px', color: t.barberSelfManagementEnabled ? '#86efac' : '#94a3b8', margin: '2px 0 0 0' }}>
                     Permiso de autogestión / nivel superior: <strong>{t.barberSelfManagementEnabled ? 'Habilitado' : 'Deshabilitado'}</strong>
@@ -9086,6 +9158,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
                   </>}
                   {supabaseConfigured && <p style={{ gridColumn: '1 / -1', margin: 0, color: '#94a3b8', fontSize: '10px' }}>Las credenciales de acceso se gestionan de forma segura en Supabase.</p>}
                   {supabaseConfigured && <input type="text" aria-label="Nombre del perfil administrador" placeholder="Nombre del administrador" value={editTenantDueno} onChange={(e) => setEditTenantDueno(e.target.value)} style={{ backgroundColor: '#0f172a', color: '#fff', border: '1px solid #334155', padding: '6px', borderRadius: '4px', fontSize: '10px' }} required maxLength={120} />}
+                  {supabaseConfigured && <input type="email" aria-label="Correo de acceso del administrador" placeholder="Correo nuevo (vacío conserva el actual)" value={editTenantEmail} onChange={event => setEditTenantEmail(event.target.value)} style={{ backgroundColor: '#0f172a', color: '#fff', border: '1px solid #334155', padding: '6px', borderRadius: '4px', fontSize: '10px' }} />}
                   <div style={{ display: 'flex', gap: '4px' }}>
                     <button type="submit" style={{ flex: 1, backgroundColor: '#059669', color: '#fff', border: 'none', padding: '6px', borderRadius: '4px', fontSize: '10px', fontWeight: 'bold', cursor: 'pointer' }}>Guardar</button>
                     <button type="button" onClick={() => setTenantEditandoId(null)} style={{ backgroundColor: '#334155', color: '#fff', border: 'none', padding: '6px', borderRadius: '4px', fontSize: '10px', cursor: 'pointer' }}>Cancelar</button>
@@ -9096,6 +9169,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
               {editMembershipTargetId === t.id && editMembershipTargetKind === 'tenant' && (
                 <form onSubmit={event => guardarEdicionMembresia(event, t, 'tenant')} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', marginTop: '10px', borderTop: '1px solid #7c3aed', paddingTop: '10px' }}>
                   <label style={{ color: '#cbd5e1', fontSize: '10px' }}>Plan SaaS<select aria-label={`Plan SaaS de ${t.nombreBarberia}`} value={editMembershipPlanId} onChange={event => applySaasPlanToMembershipEditor('tenant', event.target.value)} style={{ display: 'block', width: '100%', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '7px', borderRadius: '5px' }}><option value="">Plan personalizado</option>{saasPlans.filter(plan => plan.target_role === 'barbershop').map(plan => <option key={plan.id} value={plan.id}>{plan.name}</option>)}</select></label>
+                  <label style={{ color: '#cbd5e1', fontSize: '10px' }}>Perfil de acceso<select aria-label={`Perfil de acceso de ${t.nombreBarberia}`} value={editMembershipProfile} onChange={event => applySaasProfileToMembershipEditor('tenant', event.target.value)} style={{ display: 'block', width: '100%', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '7px', borderRadius: '5px' }}><option value="premium">Premium</option><option value="basic">Básico</option><option value="personal">Personal</option></select></label>
                   <label style={{ color: '#cbd5e1', fontSize: '10px' }}>Barberos incluidos<input aria-label={`Cupo de ${t.nombreBarberia}`} type="number" min="1" value={editMembershipMaxBarbers} onChange={event => setEditMembershipMaxBarbers(event.target.value)} style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '7px', borderRadius: '5px' }} /></label>
                   <label style={{ color: '#cbd5e1', fontSize: '10px' }}>Precio acordado COP<input aria-label={`Precio de ${t.nombreBarberia}`} type="number" min="0" value={editMembershipPriceCop} onChange={event => setEditMembershipPriceCop(event.target.value)} style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '7px', borderRadius: '5px' }} /></label>
                   <label style={{ color: '#cbd5e1', fontSize: '10px', display: 'flex', alignItems: 'center', gap: '6px' }}><input type="checkbox" checked={editMembershipShowPlanInfo} onChange={event => setEditMembershipShowPlanInfo(event.target.checked)} /> Mostrar botón / opción de planes y membresía</label>
@@ -9143,6 +9217,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
                   <p style={{ fontSize: '10px', color: '#fbbf24', margin: '2px 0 0 0' }}>
                     {supabaseConfigured ? 'Acceso administrado por Supabase.' : <>Usuario: <strong>{pi.username}</strong> · La contraseña no se muestra.</>} · Suscripción: {etiquetaSuscripcion(pi, currentTime)}{pi.bloqueadoDesarrollador ? ' · Bloqueo de mantenimiento activo' : ''} · {inactivoPorDias(pi, currentTime) ? 'Sin actividad ≥30 días' : 'Actividad reciente'}
                   </p>
+                  {supabaseConfigured && <p style={{ fontSize: '10px', color: '#94a3b8', margin: '2px 0 0 0' }}>Correo de acceso: {accountEmailsByUserId[pi.authUserId] || pi.email || 'No disponible'}</p>}
                 </div>
                 <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
                   <button type="button" onClick={() => handleBloquearIndependiente(pi)} disabled={manualAccountLockBusyKey === `booking_entity:${pi.id}`} style={{ backgroundColor: pi.accessBlocked || pi.accessDisabled ? '#065f46' : '#7f1d1d', color: '#fff', border: 'none', padding: '5px 8px', borderRadius: '6px', cursor: manualAccountLockBusyKey === `booking_entity:${pi.id}` ? 'wait' : 'pointer', fontSize: '10px', fontWeight: 'bold' }}>
@@ -9239,6 +9314,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
                   </>}
                   {supabaseConfigured && <p style={{ gridColumn: '1 / -1', margin: 0, color: '#94a3b8', fontSize: '10px' }}>Las credenciales de acceso se gestionan de forma segura en Supabase.</p>}
                   {supabaseConfigured && <input type="text" aria-label="Nombre del perfil independiente" placeholder="Nombre del propietario" value={editIndepPropietario} onChange={(e) => setEditIndepPropietario(e.target.value)} style={{ backgroundColor: '#0f172a', color: '#fff', border: '1px solid #334155', padding: '6px', borderRadius: '4px', fontSize: '10px' }} required maxLength={120} />}
+                  {supabaseConfigured && <input type="email" aria-label="Correo de acceso independiente" placeholder="Correo nuevo (vacío conserva el actual)" value={editIndepEmail} onChange={event => setEditIndepEmail(event.target.value)} style={{ backgroundColor: '#0f172a', color: '#fff', border: '1px solid #334155', padding: '6px', borderRadius: '4px', fontSize: '10px' }} />}
                   <div style={{ display: 'flex', gap: '4px' }}>
                     <button type="submit" style={{ flex: 1, backgroundColor: '#059669', color: '#fff', border: 'none', padding: '6px', borderRadius: '4px', fontSize: '10px', fontWeight: 'bold', cursor: 'pointer' }}>Guardar</button>
                     <button type="button" onClick={() => setPerfilIndepEditandoId(null)} style={{ backgroundColor: '#334155', color: '#fff', border: 'none', padding: '6px', borderRadius: '4px', fontSize: '10px', cursor: 'pointer' }}>Cancelar</button>
@@ -9249,6 +9325,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
               {editMembershipTargetId === pi.id && editMembershipTargetKind === 'independent' && (
                 <form onSubmit={event => guardarEdicionMembresia(event, pi, 'independent')} style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', marginTop: '10px', borderTop: '1px solid #7c3aed', paddingTop: '10px' }}>
                   <label style={{ color: '#cbd5e1', fontSize: '10px' }}>Plan SaaS<select aria-label={`Plan SaaS de ${pi.nombreBarberia}`} value={editMembershipPlanId} onChange={event => applySaasPlanToMembershipEditor('independent', event.target.value)} style={{ display: 'block', width: '100%', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '7px', borderRadius: '5px' }}><option value="">Plan personalizado</option>{saasPlans.filter(plan => plan.target_role === 'independent').map(plan => <option key={plan.id} value={plan.id}>{plan.name}</option>)}</select></label>
+                  <label style={{ color: '#cbd5e1', fontSize: '10px' }}>Perfil de acceso<select aria-label={`Perfil de acceso de ${pi.nombreBarberia}`} value={editMembershipProfile} onChange={event => applySaasProfileToMembershipEditor('independent', event.target.value)} style={{ display: 'block', width: '100%', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '7px', borderRadius: '5px' }}><option value="premium">Premium</option><option value="basic">Básico</option><option value="personal">Personal</option></select></label>
                   <label style={{ color: '#cbd5e1', fontSize: '10px' }}>Barberos incluidos<input aria-label={`Cupo de ${pi.nombreBarberia}`} type="number" min="1" value={editMembershipMaxBarbers} onChange={event => setEditMembershipMaxBarbers(event.target.value)} style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '7px', borderRadius: '5px' }} /></label>
                   <label style={{ color: '#cbd5e1', fontSize: '10px' }}>Precio acordado COP<input aria-label={`Precio de ${pi.nombreBarberia}`} type="number" min="0" value={editMembershipPriceCop} onChange={event => setEditMembershipPriceCop(event.target.value)} style={{ display: 'block', width: '100%', boxSizing: 'border-box', marginTop: '4px', backgroundColor: '#020617', color: '#fff', border: '1px solid #334155', padding: '7px', borderRadius: '5px' }} /></label>
                   <label style={{ color: '#cbd5e1', fontSize: '10px', display: 'flex', alignItems: 'center', gap: '6px' }}><input type="checkbox" checked={editMembershipShowPlanInfo} onChange={event => setEditMembershipShowPlanInfo(event.target.checked)} /> Mostrar botón / opción de planes y membresía</label>
@@ -9317,6 +9394,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
                   <p style={{ fontSize: '10px', color: '#fbbf24', margin: '2px 0 0 0' }}>
                     Usuario: <strong>{b.username}</strong> · La contraseña no se muestra.
                   </p>
+                  {supabaseConfigured && <p style={{ fontSize: '10px', color: '#94a3b8', margin: '2px 0 0 0' }}>Correo de acceso: {accountEmailsByUserId[b.authUserId] || b.email || 'No disponible'}</p>}
                   {b.outOfHoursPaused && <p style={{ margin: '4px 0 0', color: '#fbbf24', fontSize: '10px' }}>Pausa exclusiva de horario activa.</p>}
                 </div>
                 {supabaseConfigured && b.authUserId && <button type="button" onClick={() => { setCuentaRestableciendoId(b.authUserId); setNuevaClaveCuenta(''); }} style={{ backgroundColor: '#3b82f6', color: '#fff', border: 'none', padding: '4px 8px', borderRadius: '4px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>Restablecer clave</button>}
@@ -9329,6 +9407,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
               {supabaseConfigured && barberoEditandoNombre === b.id && (
                 <form onSubmit={event => handleGuardarNombreBarberoDev(event, b)} style={{ display: 'flex', gap: '6px', marginTop: '4px' }}>
                   <input type="text" aria-label={`Nuevo nombre del perfil ${b.nombre}`} value={nuevoNombreBarberoDev} onChange={event => setNuevoNombreBarberoDev(event.target.value)} required maxLength={120} style={{ flex: 1, backgroundColor: '#0f172a', color: '#fff', border: '1px solid #334155', padding: '4px', borderRadius: '4px', fontSize: '10px' }} />
+                  <input type="email" aria-label={`Nuevo correo de acceso ${b.nombre}`} placeholder="Correo nuevo (opcional)" value={nuevoCorreoBarberoDev} onChange={event => setNuevoCorreoBarberoDev(event.target.value)} style={{ flex: 1, backgroundColor: '#0f172a', color: '#fff', border: '1px solid #334155', padding: '4px', borderRadius: '4px', fontSize: '10px' }} />
                   <button type="submit" style={{ backgroundColor: '#059669', color: '#fff', border: 'none', padding: '4px 8px', borderRadius: '4px', cursor: 'pointer', fontSize: '10px', fontWeight: 'bold' }}>Guardar nombre</button>
                 </form>
               )}
