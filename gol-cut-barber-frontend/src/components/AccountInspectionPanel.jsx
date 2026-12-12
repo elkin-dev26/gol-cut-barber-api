@@ -10,12 +10,107 @@ const dateTimeFormatter = new Intl.DateTimeFormat('es-CO', {
   dateStyle: 'medium',
   timeStyle: 'short'
 });
+const recentActivityWindow = 7 * 24 * 60 * 60 * 1000;
+const sensitiveField = /password|password_changed_at|clave|secret|token/i;
+const auditActionLabels = {
+  'account.created': 'Perfil creado',
+  'account.deleted': 'Perfil eliminado',
+  'account.updated': 'Perfil actualizado',
+  'barber.created': 'Barbero creado',
+  'barber.deleted': 'Barbero eliminado',
+  'barber.updated': 'Barbero actualizado',
+  'independent.created': 'Perfil independiente creado',
+  'independent.deleted': 'Perfil independiente eliminado',
+  'independent.updated': 'Perfil independiente actualizado',
+  'password.changed': 'Contraseña actualizada',
+  'services.updated': 'Servicios actualizados',
+  'independent_services.updated': 'Servicios del independiente actualizados',
+  'incentives.updated': 'Beneficios e incentivos actualizados',
+  'chair_fee.updated': 'Tarifa de silla actualizada',
+  'tenant.created': 'Sede creada',
+  'tenant.deleted': 'Sede eliminada',
+  'tenant.updated': 'Sede actualizada',
+  'appointment.created': 'Cita o servicio registrado',
+  'appointment.deleted': 'Cita eliminada',
+  'appointment.updated': 'Cita actualizada',
+  'activation_code_redeemed': 'Beneficio activado'
+};
+
+const isRecent = (entry, now = Date.now()) => {
+  const timestamp = Date.parse(entry.created_at);
+  return Number.isFinite(timestamp) && timestamp >= now - recentActivityWindow && timestamp <= now;
+};
+
+const formatDateTime = (value) => {
+  const date = new Date(value);
+  return Number.isFinite(date.getTime()) ? dateTimeFormatter.format(date) : 'Fecha no disponible';
+};
+
+const readEventValue = (value) => {
+  if (value === null || value === undefined || value === '') return '';
+  if (typeof value === 'boolean') return value ? 'sí' : 'no';
+  if (Array.isArray(value)) return `${value.length} elemento${value.length === 1 ? '' : 's'}`;
+  if (typeof value === 'object') return '';
+  return String(value);
+};
+
+const auditEventSummary = (entry) => {
+  const details = entry.details_before_after || {};
+  const before = details.before || {};
+  const after = details.after || {};
+  const name = after.name || after.display_name || after.nombre || details.target_name;
+  const settings = after.settings || {};
+
+  if (entry.action_type === 'password.changed') {
+    return 'Se registró el cambio; no se guardan ni muestran contraseñas.';
+  }
+  if (entry.action_type === 'services.updated') {
+    const services = Array.isArray(settings.services) ? settings.services : [];
+    const names = services.map(service => service.nombre || service.name).filter(Boolean).slice(0, 3);
+    return names.length
+      ? `${services.length} servicio${services.length === 1 ? '' : 's'} configurado${services.length === 1 ? '' : 's'}: ${names.join(', ')}.`
+      : `${services.length} servicio${services.length === 1 ? '' : 's'} configurado${services.length === 1 ? '' : 's'}.`;
+  }
+  if (entry.action_type === 'incentives.updated') {
+    const incentives = Array.isArray(settings.incentives)
+      ? settings.incentives.filter(incentive => incentive.activo === true)
+      : [];
+    const names = incentives.map(incentive => incentive.titulo || incentive.title).filter(Boolean).slice(0, 3);
+    return names.length
+      ? `${incentives.length} beneficio${incentives.length === 1 ? '' : 's'} activo${incentives.length === 1 ? '' : 's'}: ${names.join(', ')}.`
+      : `${incentives.length} beneficios activos.`;
+  }
+  if (entry.action_type === 'appointment.created') {
+    const appointment = [
+      after.service_name && `Servicio: ${after.service_name}`,
+      after.appointment_date,
+      after.appointment_time,
+      after.price !== undefined && currencyFormatter.format(Number(after.price) || 0)
+    ].filter(Boolean);
+    return appointment.length ? appointment.join(' · ') : 'Se registró una cita o servicio.';
+  }
+  if (entry.action_type === 'barber.updated' && before.active !== after.active) {
+    return `Barbero ${after.active === false ? 'desactivado' : 'activado'}${name ? `: ${name}` : ''}.`;
+  }
+  if (entry.action_type === 'independent.updated' && before.active !== after.active) {
+    return `Perfil independiente ${after.active === false ? 'desactivado' : 'activado'}${name ? `: ${name}` : ''}.`;
+  }
+  if (name) return name;
+
+  const changedFields = Object.keys(after)
+    .filter(key => !sensitiveField.test(key) && readEventValue(after[key]))
+    .slice(0, 3)
+    .map(key => `${key.replace(/_/g, ' ')}: ${readEventValue(after[key])}`);
+  return changedFields.length ? changedFields.join(' · ') : 'Se registró un cambio en la cuenta.';
+};
 
 const auditTargetsAccount = (entry, accountKind, accountId, tenantId) => {
-  if (accountKind !== 'barber') return true;
   const details = entry.details_before_after || {};
-  return details.target_id === accountId
-    || (details.target_type === 'tenant' && details.target_id === tenantId);
+  if (accountKind === 'tenant') return true;
+  if (details.target_id === accountId) return true;
+  return details.target_type === 'tenant'
+    && details.target_id === tenantId
+    && (accountKind === 'barber' || entry.action_type === 'independent_services.updated');
 };
 
 const appointmentStatusLabel = (status) => ({
@@ -84,9 +179,9 @@ export default function AccountInspectionPanel({ account, onClose }) {
       setAppointments(appointmentResult.data || []);
       setMonthlySummaries(summaryResult.data || []);
       setTenantSettings(tenantResult.data);
-      setAuditLogs((auditResult.data || []).filter(entry => (
-        auditTargetsAccount(entry, accountKind, accountId, tenantId)
-      )));
+      setAuditLogs((auditResult.data || [])
+        .filter(entry => auditTargetsAccount(entry, accountKind, accountId, tenantId))
+        .sort((first, second) => (Date.parse(second.created_at) || 0) - (Date.parse(first.created_at) || 0)));
       setError('');
     } catch (loadError) {
       setError(loadError.message || 'No se pudo cargar la inspección de la cuenta.');
@@ -150,6 +245,8 @@ export default function AccountInspectionPanel({ account, onClose }) {
     cancelled: result.cancelled + Number(summary.cancelled_appointments || 0),
     revenue: result.revenue + (Number(summary.total_revenue) || 0)
   }), { completed: 0, cancelled: 0, revenue: 0 }), [monthlySummaries]);
+  const recentAuditLogs = useMemo(() => auditLogs.filter(entry => isRecent(entry)), [auditLogs]);
+  const latestAuditLog = auditLogs[0];
 
   const appSettings = tenantSettings?.app_settings || {};
   const configuredServices = account.kind === 'independent'
@@ -180,6 +277,30 @@ export default function AccountInspectionPanel({ account, onClose }) {
 
         {error && <p role="alert" style={{ color: '#fca5a5', fontSize: '12px' }}>{error}</p>}
         {loading && <p role="status" style={{ color: '#94a3b8', fontSize: '11px' }}>Actualizando datos de la cuenta…</p>}
+
+        <section aria-label="Novedades y alertas" style={{ marginTop: '14px', padding: '10px', backgroundColor: '#1e293b', border: '1px solid #475569', borderRadius: '8px' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+            <h3 style={{ margin: 0, color: '#fbbf24', fontSize: '12px' }}>Novedades / Alertas</h3>
+            <strong aria-label={`${recentAuditLogs.length} novedades recientes`} style={{ color: recentAuditLogs.length ? '#fbbf24' : '#94a3b8', fontSize: '11px' }}>
+              {recentAuditLogs.length} en los últimos 7 días
+            </strong>
+          </div>
+          {latestAuditLog && (
+            <p style={{ margin: '6px 0 0', color: '#cbd5e1', fontSize: '11px' }}>
+              Último movimiento: <strong>{auditActionLabels[latestAuditLog.action_type] || latestAuditLog.action_type}</strong>
+              {' · '}{formatDateTime(latestAuditLog.created_at)}
+              {account.lastActiveAt && <> · Último acceso registrado: {formatDateTime(account.lastActiveAt)}</>}
+            </p>
+          )}
+          {!latestAuditLog && account.lastActiveAt && (
+            <p style={{ margin: '6px 0 0', color: '#cbd5e1', fontSize: '11px' }}>
+              Sin novedades de auditoría. Último acceso registrado: {formatDateTime(account.lastActiveAt)}
+            </p>
+          )}
+          {!latestAuditLog && !account.lastActiveAt && (
+            <p style={{ margin: '6px 0 0', color: '#94a3b8', fontSize: '11px' }}>Sin movimientos recientes registrados.</p>
+          )}
+        </section>
 
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '8px', marginTop: '14px' }}>
           {[
@@ -227,15 +348,13 @@ export default function AccountInspectionPanel({ account, onClose }) {
         )}
 
         <section style={{ marginTop: '16px' }}>
-          <h3 style={{ margin: '0 0 7px', color: '#fbbf24', fontSize: '12px' }}>Historial cronológico</h3>
+          <h3 style={{ margin: '0 0 7px', color: '#fbbf24', fontSize: '12px' }}>Historial de novedades (más reciente primero)</h3>
           {auditLogs.length
             ? <ol style={{ margin: 0, paddingLeft: '20px', color: '#cbd5e1', fontSize: '11px' }}>
               {auditLogs.map(entry => (
                 <li key={entry.id} style={{ marginBottom: '8px' }}>
-                  <strong>{entry.action_type}</strong> · {entry.actor_name} ({entry.actor_role}) · {dateTimeFormatter.format(new Date(entry.created_at))}
-                  <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', color: '#94a3b8', fontSize: '10px', margin: '4px 0 0' }}>
-                    {JSON.stringify(entry.details_before_after, null, 2)}
-                  </pre>
+                  <strong>{auditActionLabels[entry.action_type] || entry.action_type}</strong> · {entry.actor_name} ({entry.actor_role}) · {formatDateTime(entry.created_at)}
+                  <p style={{ color: '#94a3b8', fontSize: '10px', margin: '3px 0 0' }}>{auditEventSummary(entry)}</p>
                 </li>
               ))}
             </ol>
