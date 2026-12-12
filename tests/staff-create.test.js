@@ -11,6 +11,8 @@ let existingProfile;
 let existingEntityActive;
 let existingEntityBlocked;
 let deletionAudit;
+let callerRole;
+let allowNewAuthUser;
 
 beforeEach(() => {
   requests = [];
@@ -24,6 +26,8 @@ beforeEach(() => {
   existingEntityActive = false;
   existingEntityBlocked = true;
   deletionAudit = [];
+  callerRole = 'admin';
+  allowNewAuthUser = false;
   global.fetch = async (url, options = {}) => {
     const urlString = String(url);
     requests.push({ url: urlString, options });
@@ -37,6 +41,9 @@ beforeEach(() => {
       };
     }
     if (urlString.endsWith('/auth/v1/admin/users')) {
+      if (allowNewAuthUser) {
+        return { ok: true, json: async () => ({ id: 'new-barber-auth' }) };
+      }
       return {
         ok: false,
         status: 422,
@@ -49,11 +56,17 @@ beforeEach(() => {
         status: 200,
         text: async () => JSON.stringify([{
           id: 'admin-1',
-          role: 'admin',
-          tenant_id: 'shop-1',
+          role: callerRole,
+          tenant_id: callerRole === 'developer' ? null : 'shop-1',
           disabled_at: null
         }])
       };
+    }
+    if (urlString.endsWith('/rest/v1/user_profiles') && options.method === 'POST') {
+      return { ok: true, status: 201, text: async () => '' };
+    }
+    if (urlString.endsWith('/rest/v1/booking_entities') && options.method === 'POST') {
+      return { ok: true, status: 201, text: async () => '' };
     }
     if (urlString.includes('/rest/v1/tenants?select=id,license_status,developer_blocked,expires_at,is_indefinite')) {
       return {
@@ -160,6 +173,8 @@ test('reactivates a disabled barber using the existing Auth user and booking ent
   assert.equal(entityUpdates.name, 'Barbero Reactivado');
   assert.equal(entityUpdates.active, true);
   assert.equal(entityUpdates.access_blocked, false);
+  assert.equal(entityUpdates.auto_expiration_exempt, false);
+  assert.equal(entityUpdates.subscription_expires_at, entityUpdates.expires_at);
   assert.deepEqual(JSON.parse(profilePatch.options.body), {
     display_name: 'Barbero Reactivado',
     username: 'barbero',
@@ -168,6 +183,29 @@ test('reactivates a disabled barber using the existing Auth user and booking ent
   });
   assert.equal(requests.some(request => request.url.endsWith('/auth/v1/admin/users')
     && request.options.method === 'DELETE'), false);
+});
+
+test('developer creates a barber active with the applied subscription expiry', async () => {
+  callerRole = 'developer';
+  allowNewAuthUser = true;
+  const response = makeResponse();
+  await handler(makeRequest({
+    ...barberRequest(),
+    role: 'barber',
+    subscriptionDays: 45,
+    isIndefinite: false
+  }), response);
+
+  assert.equal(response.statusCode, 201);
+  const entityRequest = requests.find(request => (
+    request.url.endsWith('/rest/v1/booking_entities') && request.options.method === 'POST'
+  ));
+  const entity = JSON.parse(entityRequest.options.body);
+  assert.equal(entity.active, true);
+  assert.equal(entity.access_blocked, false);
+  assert.equal(entity.auto_expiration_exempt, false);
+  assert.equal(entity.subscription_expires_at, entity.expires_at);
+  assert.ok(new Date(entity.expires_at).getTime() > Date.now());
 });
 
 test('does not automatically bind an existing Auth user unless the old barber profile is disabled', async () => {

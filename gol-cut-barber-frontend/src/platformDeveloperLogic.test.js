@@ -47,6 +47,22 @@ test('auto subscription lock uses only its own flag, exemption and strict grace 
     graceEnd + 1
   )).toBe(false);
   expect(evaluateAutoSubscriptionLock(
+    {
+      subscription_expires_at: expiration.toISOString(),
+      expires_at: new Date(graceEnd + DAY_MS).toISOString()
+    },
+    config,
+    graceEnd + 1
+  )).toBe(false);
+  expect(evaluateAutoSubscriptionLock(
+    {
+      subscription_expires_at: expiration.toISOString(),
+      is_indefinite: true
+    },
+    config,
+    graceEnd + 1
+  )).toBe(false);
+  expect(evaluateAutoSubscriptionLock(
     { subscription_expires_at: expiration.toISOString(), out_of_hours_paused: true },
     { auto_billing_enabled: false },
     graceEnd + 1

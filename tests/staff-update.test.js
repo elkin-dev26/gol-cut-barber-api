@@ -8,10 +8,12 @@ process.env.SUPABASE_SERVICE_ROLE_KEY = 'test-service-role-key';
 const handler = require('../api/staff/update');
 let requests;
 let entityTenantId;
+let callerRole;
 
 beforeEach(() => {
   requests = [];
   entityTenantId = 'shop-1';
+  callerRole = 'admin';
   global.fetch = async (url, options = {}) => {
     requests.push({ url: String(url), options });
     if (String(url).endsWith('/auth/v1/user')) {
@@ -23,8 +25,8 @@ beforeEach(() => {
         status: 200,
         text: async () => JSON.stringify([{
           id: 'admin-user',
-          role: 'admin',
-          tenant_id: 'shop-1',
+          role: callerRole,
+          tenant_id: callerRole === 'developer' ? null : 'shop-1',
           disabled_at: null
         }])
       };
@@ -39,6 +41,17 @@ beforeEach(() => {
           developer_blocked: false,
           is_indefinite: true
         }])
+      };
+    }
+    if (String(url).includes('/rest/v1/rpc/renew_subscription')) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({
+          id: 'barber-1',
+          expires_at: '2026-03-01T00:00:00.000Z',
+          is_indefinite: false
+        })
       };
     }
     if (String(url).includes('/rest/v1/booking_entities?select=')) {
@@ -104,6 +117,26 @@ test('reactivating a barber clears the manual lock without resetting its subscri
   assert.equal(response.body.entity.active, true);
   assert.equal(response.body.entity.access_blocked, false);
   assert.equal(response.body.entity.expires_at, '2026-01-16T00:00:00.000Z');
+});
+
+test('developer renewal synchronizes the automatic-cutoff date to the applied plan', async () => {
+  callerRole = 'developer';
+  const response = makeResponse();
+  await handler(makeRequest({
+    entityId: 'barber-1',
+    subscriptionDays: 30,
+    isIndefinite: false
+  }), response);
+
+  assert.equal(response.statusCode, 200);
+  const cutoffUpdate = requests.find(request => (
+    String(request.url).includes('/rest/v1/booking_entities?id=eq.barber-1')
+    && request.options.method === 'PATCH'
+  ));
+  assert.deepEqual(JSON.parse(cutoffUpdate.options.body), {
+    subscription_expires_at: '2026-03-01T00:00:00.000Z'
+  });
+  assert.equal(response.body.entity.subscription_expires_at, '2026-03-01T00:00:00.000Z');
 });
 
 test('an administrator cannot block a barber in another location', async () => {

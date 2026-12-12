@@ -105,6 +105,10 @@ test('creates an independent account with its selected membership and components
     request.url.endsWith('/rest/v1/tenants') && request.options.method === 'POST'
   ));
   const tenant = JSON.parse(tenantRequest.options.body);
+  assert.equal(tenant.license_status, 'active');
+  assert.equal(tenant.developer_blocked, false);
+  assert.equal(tenant.auto_expiration_exempt, false);
+  assert.equal(tenant.subscription_expires_at, tenant.expires_at);
   assert.equal(tenant.quick_turn_enabled, true);
   assert.deepEqual(tenant.app_settings.saasMembership, {
     maxBarbers: 1,
@@ -126,6 +130,14 @@ test('creates an independent account with its selected membership and components
   assert.deepEqual(tenant.app_settings.independentServices['independent-1'], [
     { id: 'si1', nombre: 'Corte Ejecutivo Solo', precio: 30000, duracion: '30 min' }
   ]);
+  const entityRequest = requests.find(request => (
+    request.url.endsWith('/rest/v1/booking_entities') && request.options.method === 'POST'
+  ));
+  const entity = JSON.parse(entityRequest.options.body);
+  assert.equal(entity.active, true);
+  assert.equal(entity.access_blocked, false);
+  assert.equal(entity.auto_expiration_exempt, false);
+  assert.equal(entity.subscription_expires_at, tenant.expires_at);
 });
 
 test('creates a personal account when optional identity and SaaS pricing fields are empty', async () => {

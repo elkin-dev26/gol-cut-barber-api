@@ -1764,6 +1764,7 @@ export default function App() {
         nombreBarberia: entity.name,
         especialidad: 'Barbero Profesional',
         estado: 'Activo',
+        active: true,
         active: entity.active,
         pausado: !entity.active,
         accessBlocked: entity.access_blocked,
@@ -5124,14 +5125,19 @@ function VistaAdmin({ usuario, tenantActualParaAdmin, citas, onCrearCita, onActu
       username: nuevoUsernameBarbero.toLowerCase().trim(),
       nombre: nuevoNombreBarbero.trim(),
       especialidad: especialidad || 'Barbero Profesional', 
-      estado: 'Activo', 
+      estado: 'Activo',
+      active: true,
       claveAcceso: supabaseConfigured ? '' : nuevaClaveBarbero || 'barbero123',
       pausado: false,
       mensajePausa: 'Barbero no disponible hoy.',
       billingCycleDays: 30,
       billingCycleStartedAt: createdAt.toISOString(),
       expiresAt,
+      subscription_expires_at: expiresAt,
+      auto_expiration_exempt: false,
+      autoSubscriptionLocked: false,
       isIndefinite,
+      accessDisabled: false,
       passwordChangedAt: createdAt.toISOString(),
       lastActiveAt: null,
       accessBlocked: false,
@@ -7382,7 +7388,11 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
 
       setTenants(current => current.map(tenant => (
         tenant.authUserId === account.userId || (targetKind === 'tenant' && tenant.id === account.id)
-          ? { ...tenant, accessDisabled }
+          ? {
+            ...tenant,
+            accessDisabled,
+            autoSubscriptionLocked: evaluateAutoSubscriptionLock(tenant, platformDeveloperConfig, currentTime)
+          }
           : tenant
       )));
       setBarberos(current => current.map(barber => (
@@ -7390,6 +7400,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
           ? {
             ...barber,
             accessDisabled,
+            autoSubscriptionLocked: evaluateAutoSubscriptionLock(barber, platformDeveloperConfig, currentTime),
             ...(targetKind === 'booking_entity' ? { accessBlocked } : {})
           }
           : barber
@@ -7399,6 +7410,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
           ? {
             ...profile,
             accessDisabled,
+            autoSubscriptionLocked: evaluateAutoSubscriptionLock(profile, platformDeveloperConfig, currentTime),
             ...(targetKind === 'booking_entity' ? { accessBlocked } : {})
           }
           : profile
@@ -7498,10 +7510,11 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
           .from('booking_entities')
           .update({
             expires_at: expiresAt,
+            subscription_expires_at: expiresAt,
             is_indefinite: plan.isIndefinite === true
           })
           .eq('id', account.id)
-          .select('id,expires_at,is_indefinite')
+          .select('id,expires_at,subscription_expires_at,is_indefinite')
           .maybeSingle();
         if (error) throw error;
         if (!data) throw new Error('No se encontró el perfil independiente para guardar la vigencia.');
@@ -7514,12 +7527,13 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
           .update({
             app_settings: appSettings,
             expires_at: expiresAt,
+            subscription_expires_at: expiresAt,
             is_indefinite: plan.isIndefinite === true,
             license_status: account.source.estadoLicencia === 'Activa' ? 'active' : 'paused',
             quick_turn_enabled: plan.quickTurnEnabled === true
           })
           .eq('id', account.tenantId)
-          .select('id,app_settings,expires_at,is_indefinite,license_status,quick_turn_enabled')
+          .select('id,app_settings,expires_at,subscription_expires_at,is_indefinite,license_status,quick_turn_enabled')
           .maybeSingle();
         if (error) throw error;
         if (!data) throw new Error('No se encontró la sede para guardar la renovación.');
@@ -7530,6 +7544,7 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
             .from('booking_entities')
             .update({
               expires_at: account.source.expiresAt ?? null,
+              subscription_expires_at: account.source.subscription_expires_at ?? null,
               is_indefinite: account.source.isIndefinite === true
             })
             .eq('id', account.id);
@@ -7550,6 +7565,8 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
     const updateAccount = item => ({
       ...item,
       expiresAt: savedExpiresAt,
+      subscription_expires_at: savedExpiresAt,
+      autoSubscriptionLocked: false,
       isIndefinite: savedIsIndefinite,
       ...(account.kind !== 'barber' ? {
         app_settings: updatedTenant?.app_settings || appSettings,
@@ -7789,10 +7806,14 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       dueno: displayName,
       estadoLicencia: 'Activa',
       bloqueadoDesarrollador: false,
+      accessDisabled: false,
       agendaPausada: false,
       mensajePausaGeneral: MENSAJE_PAUSA_SEDE,
       globalTimer: { ...TURNOS_DISPONIBLES },
       expiresAt,
+      subscription_expires_at: expiresAt,
+      auto_expiration_exempt: false,
+      autoSubscriptionLocked: false,
       isIndefinite,
       diasRestantes: isIndefinite ? null : subscriptionDays,
       app_settings: { saasMembership: membership },
@@ -8107,9 +8128,14 @@ function VistaSuperAdmin({ usuarioAutenticado, platformDeveloperConfig, setPlatf
       propietario: displayName,
       estadoLicencia: 'Activa',
       bloqueadoDesarrollador: false,
+      active: true,
+      accessDisabled: false,
       billingCycleDays: isIndefinite ? null : subscriptionDays,
       billingCycleStartedAt: createdAt.toISOString(),
       expiresAt,
+      subscription_expires_at: expiresAt,
+      auto_expiration_exempt: false,
+      autoSubscriptionLocked: false,
       isIndefinite,
       lastActiveAt: null,
       createdAt: createdAt.toISOString(),

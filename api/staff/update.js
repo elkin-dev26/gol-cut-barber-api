@@ -73,7 +73,7 @@ module.exports = async (req, res) => {
 
     let updatedEntity = entity;
     if (hasSubscriptionUpdate) {
-      updatedEntity = await serviceRequest('rpc/renew_subscription', {
+      const renewedEntity = await serviceRequest('rpc/renew_subscription', {
         method: 'POST',
         headers: auditActorHeaders(caller),
         body: JSON.stringify({
@@ -83,6 +83,15 @@ module.exports = async (req, res) => {
           make_indefinite: isIndefinite
         })
       });
+      const updatedCutoff = await serviceRequest(`booking_entities?id=eq.${encodeURIComponent(entityId)}`, {
+        method: 'PATCH',
+        headers: { Prefer: 'return=representation', ...auditActorHeaders(caller) },
+        body: JSON.stringify({ subscription_expires_at: renewedEntity.expires_at })
+      });
+      if (!updatedCutoff?.[0]) {
+        return res.status(404).json({ error: 'No se encontró el barbero para guardar la vigencia del plan.' });
+      }
+      updatedEntity = { ...renewedEntity, ...updatedCutoff[0] };
     }
     if (accessBlocked !== undefined) {
       const updated = await serviceRequest(`booking_entities?id=eq.${encodeURIComponent(entityId)}`, {

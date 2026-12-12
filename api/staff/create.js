@@ -176,6 +176,8 @@ module.exports = async (req, res) => {
               active: true,
               access_blocked: false,
               expires_at: subscriptionExpiresAt,
+              subscription_expires_at: subscriptionExpiresAt,
+              auto_expiration_exempt: false,
               is_indefinite: isIndefinite,
               billing_cycle_started_at: now.toISOString(),
               updated_at: now.toISOString()
@@ -218,6 +220,7 @@ module.exports = async (req, res) => {
       username: username?.trim().toLowerCase() || null,
       tenant_id: tenantId,
       entity_id: entityId,
+      disabled_at: null,
       password_changed_at: now.toISOString(),
       last_active_at: null
     };
@@ -240,7 +243,11 @@ module.exports = async (req, res) => {
             entity_type: entityType,
             name: displayName.trim(),
             user_id: authData.id,
+            active: true,
+            access_blocked: false,
             expires_at: subscriptionExpiresAt,
+            subscription_expires_at: subscriptionExpiresAt,
+            auto_expiration_exempt: false,
             is_indefinite: isIndefinite,
             password_changed_at: now.toISOString(),
             last_active_at: null

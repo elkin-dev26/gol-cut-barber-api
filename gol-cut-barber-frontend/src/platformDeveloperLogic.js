@@ -200,11 +200,18 @@ export const evaluateAutoSubscriptionLock = (account, developerConfig, now = new
   if (
     developerConfig?.auto_billing_enabled !== true
     || account?.auto_expiration_exempt === true
+    || account?.isIndefinite === true
+    || account?.is_indefinite === true
   ) return false;
 
-  const expiresAt = timestamp(account?.subscription_expires_at);
   const currentTime = timestamp(now);
-  if (expiresAt === null || currentTime === null) return false;
+  const planExpiresAt = account?.expiresAt || account?.expires_at
+    ? timestamp(account.expiresAt || account.expires_at)
+    : null;
+  if (currentTime === null || (planExpiresAt !== null && currentTime <= planExpiresAt)) return false;
+
+  const expiresAt = timestamp(account?.subscription_expires_at);
+  if (expiresAt === null) return false;
 
   const configuredGraceDays = developerConfig.grace_days === null || developerConfig.grace_days === undefined
     ? DEFAULT_GRACE_DAYS

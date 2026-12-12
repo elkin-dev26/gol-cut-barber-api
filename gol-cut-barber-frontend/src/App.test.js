@@ -288,6 +288,10 @@ test('crea sedes y perfiles independientes con estados modulares por defecto y c
     expect(newTenant.dueno).toBe('sede.triestado');
     expect(newTenant.maxBarbers).toBe(1);
     expect(newTenant.priceCop).toBe(0);
+    expect(newTenant.estadoLicencia).toBe('Activa');
+    expect(newTenant.auto_expiration_exempt).toBe(false);
+    expect(newTenant.autoSubscriptionLocked).toBe(false);
+    expect(newTenant.subscription_expires_at).toBe(newTenant.expiresAt);
     expect(newTenant.modules).toMatchObject({
       barberIncentives: 'locked',
       inventory: 'hidden'
@@ -310,6 +314,10 @@ test('crea sedes y perfiles independientes con estados modulares por defecto y c
     expect(newProfile.propietario).toBe('perfiltriestado');
     expect(newProfile.maxBarbers).toBe(1);
     expect(newProfile.priceCop).toBe(0);
+    expect(newProfile.accessBlocked).toBe(false);
+    expect(newProfile.auto_expiration_exempt).toBe(false);
+    expect(newProfile.autoSubscriptionLocked).toBe(false);
+    expect(newProfile.subscription_expires_at).toBe(newProfile.expiresAt);
     expect(newProfile.modules).toMatchObject({
       shareBookingLink: 'active',
       incomeConsolidation: 'hidden'
@@ -493,6 +501,41 @@ test('el desarrollador persiste y ve el permiso de autogestión en la sede', asy
     expect(screen.getByText('Autogestión / nivel superior: Habilitado')).toBeInTheDocument();
   });
   expect(JSON.parse(localStorage.getItem('gol_cut_tenant_self_management_permissions_v1'))['shop-1']).toBe(true);
+});
+
+test('el bloqueo manual alterna a activa sin conservar un bloqueo automático obsoleto', async () => {
+  localStorage.setItem('gol_cut_tenants', JSON.stringify([{
+    id: 'shop-manual-lock',
+    nombreBarberia: 'Sede con vigencia',
+    estadoLicencia: 'Activa',
+    authUserId: 'admin-manual-lock',
+    isIndefinite: false,
+    expiresAt: new Date(Date.now() + 10 * 24 * 60 * 60 * 1000).toISOString(),
+    subscription_expires_at: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000).toISOString(),
+    autoSubscriptionLocked: true
+  }]));
+
+  render(<App />);
+  iniciarSesion('elkin-dev26', 'elkin2026');
+  fireEvent.click(screen.getByText('Control Global de Cuentas y Barberos'));
+
+  const row = screen.getAllByRole('row', { name: /Sede con vigencia/ })
+    .find(candidate => within(candidate).queryByRole('button', {
+      name: 'Bloquear cuenta Sede con vigencia'
+    }));
+  expect(within(row).getByText('Bloqueo automático')).toBeInTheDocument();
+  fireEvent.click(within(row).getByRole('button', { name: 'Bloquear cuenta Sede con vigencia' }));
+  await waitFor(() => expect(within(row).getByText('Bloqueada manualmente')).toBeInTheDocument());
+
+  const lockedRow = screen.getAllByRole('row', { name: /Sede con vigencia/ })
+    .find(candidate => within(candidate).queryByRole('button', {
+      name: 'Desbloquear cuenta Sede con vigencia'
+    }));
+  const unlockButton = within(lockedRow).getByRole('button', { name: 'Desbloquear cuenta Sede con vigencia' });
+  await waitFor(() => expect(unlockButton).toBeEnabled());
+  fireEvent.click(unlockButton);
+  await waitFor(() => expect(within(lockedRow).getAllByRole('cell')[3]).toHaveTextContent('Activo'));
+  expect(within(lockedRow).queryByText('Bloqueo automático')).not.toBeInTheDocument();
 });
 
 test('mantiene el nombre de la plataforma independiente del nombre de la sede', () => {
