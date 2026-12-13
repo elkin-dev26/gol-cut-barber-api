@@ -99,6 +99,12 @@ const withResolvedUserId = (account) => ({
     || account?.profileId
     || null
 });
+const accountRoleLabels = {
+  independent: 'Independiente',
+  admin: 'Admin de barbería',
+  barber: 'Barbero',
+  developer: 'Desarrollador'
+};
 
 const describeError = (error) => {
   const message = typeof error === 'string' ? error : error?.message;
@@ -275,7 +281,22 @@ export default function DeveloperGlobalAccounts({
   }, [tenants, barbers, independentProfiles, appointments, currentTime, saasPlans]);
 
   const normalizedFilter = filter.trim().toLocaleLowerCase('es');
-  const visibleAccounts = accounts.filter(account => {
+  const seenAccountKeys = new Set();
+  const uniqueAccounts = accounts.filter(account => {
+    const uniqueKey = account.id
+      || account.source?.tenant_id
+      || account.tenantId
+      || account.userId
+      || account.source?.user_id;
+    if (uniqueKey) {
+      const normalizedKey = String(uniqueKey);
+      if (seenAccountKeys.has(normalizedKey)) return false;
+      seenAccountKeys.add(normalizedKey);
+    }
+
+    return true;
+  });
+  const visibleAccounts = uniqueAccounts.filter(account => {
     const source = account.source || {};
     const searchableValues = [
       account.name,
@@ -714,7 +735,9 @@ export default function DeveloperGlobalAccounts({
             {visibleAccounts.map(account => (
               <tr key={account.key} style={{ color: '#e2e8f0', borderBottom: '1px solid #1e293b' }}>
                 <td style={{ padding: '9px 8px' }}>{account.name}</td>
-                <td style={{ padding: '9px 8px' }}>{account.role}</td>
+                <td style={{ padding: '9px 8px' }}>
+                  {accountRoleLabels[account.source?.role || account.kind] || account.role}
+                </td>
                 <td style={{ padding: '9px 8px' }}>{account.location}</td>
                 <td style={{ padding: '9px 8px', color: account.active ? '#34d399' : '#fca5a5', fontWeight: 'bold' }}>
                   {account.manualAccessBlocked

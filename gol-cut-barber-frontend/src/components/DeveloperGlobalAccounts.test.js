@@ -294,10 +294,41 @@ test('global account filters match account type, responsible email, and active s
   fireEvent.change(screen.getByLabelText('Tipo de cuenta'), { target: { value: 'independent' } });
   const independentRow = screen.getAllByRole('row', { name: /Perfil Solista/ })
     .find(row => within(row).queryByRole('button', { name: 'Aplicar / renovar' }));
-  expect(independentRow).toHaveTextContent('Barbero independiente');
+  expect(independentRow).toHaveTextContent('Independiente');
   expect(screen.queryByRole('row', { name: /Administrador de barbería/ })).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Estado de cuenta'), { target: { value: 'inactive' } });
   expect(screen.getByRole('row', { name: /No hay cuentas que coincidan/ })).toBeInTheDocument();
+});
+
+test('developer account list deduplicates identities and formats recognized roles', () => {
+  const independentProfile = {
+    id: 'independent-duplicate',
+    nombreBarberia: 'Perfil Solista',
+    role: 'independent',
+    estadoLicencia: 'Activa'
+  };
+  renderTable({
+    tenants: [
+      { ...tenants[0], role: 'admin' },
+      { id: 'developer-account', nombreBarberia: 'Cuenta Desarrollador', role: 'developer' }
+    ],
+    barbers: [{ ...barbers[0], role: 'barber' }],
+    independentProfiles: [independentProfile, { ...independentProfile }]
+  });
+
+  const independentRows = screen.getAllByRole('row', { name: /Perfil Solista/ })
+    .filter(row => within(row).queryByRole('button', { name: 'Aplicar / renovar' }));
+  expect(independentRows).toHaveLength(1);
+  expect(independentRows[0]).toHaveTextContent('Independiente');
+  const tenantRow = screen.getAllByRole('row', { name: /Sede Central/ })
+    .find(row => within(row).queryByRole('button', { name: 'Aplicar / renovar' }));
+  const barberRow = screen.getAllByRole('row', { name: /Barbero Uno/ })
+    .find(row => within(row).queryByRole('button', { name: 'Aplicar / renovar' }));
+  const developerRow = screen.getAllByRole('row', { name: /Cuenta Desarrollador/ })
+    .find(row => within(row).queryByRole('button', { name: 'Aplicar / renovar' }));
+  expect(tenantRow).toHaveTextContent('Admin de barbería');
+  expect(barberRow).toHaveTextContent('Barbero');
+  expect(developerRow).toHaveTextContent('Desarrollador');
 });
 
 test('definitive deletion is hidden unless enabled and requires both confirmations', async () => {
