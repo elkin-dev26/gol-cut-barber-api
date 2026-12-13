@@ -4,6 +4,7 @@ import {
   Gift, Award, AlertTriangle, Server, Key, PlusSquare, MessageCircle, Edit3, DollarSign, Clock
 } from 'lucide-react';
 import { supabase, supabaseConfigured } from './supabaseClient';
+import InstallApp from './components/InstallApp';
 import DeveloperGlobalAccounts from './components/DeveloperGlobalAccounts';
 import SubscriptionRenewalPanel from './components/SubscriptionRenewalPanel';
 import SubscriptionPlanSelector, { defaultSubscriptionPlan } from './components/SubscriptionPlanSelector';
@@ -2199,6 +2200,8 @@ export default function App() {
           </div>
         </div>
       </header>
+
+      <InstallApp />
 
       {(platformSettingsError || developerConfigError || tenantSettingsError || (!supabaseConfigured && process.env.NODE_ENV === 'production' && 'Configura Supabase antes de habilitar los inicios de sesión en producción.')) && (
         <div role="alert" style={{ backgroundColor: '#7f1d1d', color: '#fecaca', padding: '8px 16px', fontSize: '12px', textAlign: 'center' }}>

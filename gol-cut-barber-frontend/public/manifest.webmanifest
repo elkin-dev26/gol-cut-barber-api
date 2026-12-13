@@ -1,18 +1,25 @@
 {
+  "id": "/",
+  "name": "GOL CUT BARBER · Control SaaS",
+  "short_name": "GOL CUT BARBER",
+  "description": "Agenda, gestión y control SaaS para barberías.",
   "display": "standalone",
   "start_url": "/",
+  "scope": "/",
   "theme_color": "#1a1a1a",
   "background_color": "#1a1a1a",
   "icons": [
     {
       "src": "/logo192.png",
       "sizes": "192x192",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any maskable"
     },
     {
       "src": "/logo512.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any maskable"
     }
   ]
 }

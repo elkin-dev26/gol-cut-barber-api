@@ -2,6 +2,7 @@
 
 ## Cambios de administración y despliegue
 
+- La PWA usa `public/manifest.webmanifest`, `public/sw.js` y los íconos `logo192.png`/`logo512.png`. El botón “Instalar / agregar a inicio” usa el aviso del navegador cuando está disponible y muestra instrucciones manuales para iOS y navegadores móviles integrados. La instalación requiere el dominio HTTPS de producción (o `localhost` en pruebas).
 - El nombre global de la plataforma y el WhatsApp de soporte se configuran desde el panel del desarrollador.
 - Cada barbería y perfil independiente tiene un código público visible en el panel del desarrollador. El cliente puede buscar ese código para abrir únicamente ese establecimiento.
 - Los bloqueos de agenda de un administrador se guardan por sede. El desarrollador puede pausar la licencia o aplicar/quitar un bloqueo técnico de forma independiente para cada sede o perfil independiente.
